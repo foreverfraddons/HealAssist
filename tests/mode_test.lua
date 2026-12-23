@@ -330,5 +330,28 @@ for _, c in ipairs({ { "PRIEST", { 596 }, "POH" }, { "DRUID", { 408120 }, "WG" }
   local s2 = boot(c[1], c[2])
   check(s2.HealAssistReachKey and s2.HealAssistReachKey() == c[3], "r48: " .. c[1] .. " reach spell = " .. tostring(c[3]) .. " (got " .. tostring(s2.HealAssistReachKey and s2.HealAssistReachKey()) .. ")")
 end
+
+-- r52: built-in heals per class; "maybe" spells only when known; Penance found by name
+do
+  C_Spell = { GetSpellInfo = function(n) if n == "Penance" then return { spellID = 47540, name = "Penance" } end end }
+  NAMES[17] = "Power Word: Shield"; NAMES[2050] = "Lesser Heal"; NAMES[47540] = "Penance"
+  local pr = boot("PRIEST", { 2050, 17 })
+  local has = {}
+  for _, o in ipairs(pr.HealAssistSpellOptions()) do has[o.value] = o.text end
+  check(has.LH and has.PWS and not has.PEN and not has.POM and not has.HW and has.__add, "r52: Priest menu: Lesser Heal + Power Word: Shield, no unknown Penance / Prayer of Mending, no Shaman spells, add-a-spell")
+  pr = boot("PRIEST", { 2050, 17, 47540 })
+  has = {}
+  for _, o in ipairs(pr.HealAssistSpellOptions()) do has[o.value] = o.text end
+  check(has.PEN and not has.PEN:find("not learned"), "r52: Penance (found by name) listed once known")
+  local kb = _G.CC_HealAssistGroup.__kids[1]; kb.__attr.unit = "party1"; kb.__shown = true
+  pr.db.global.healAssist.classes.PRIEST.binds["shift|2"] = { kind = "max", key = "PEN" }
+  pr.HealAssistRefreshAll()
+  check(kb.__attr["shift-spell2"] == 47540, "r52: a click casts Penance: " .. tostring(kb.__attr["shift-spell2"]))
+  local pal = boot("PALADIN", { 635 })
+  has = {}
+  for _, o in ipairs(pal.HealAssistSpellOptions()) do has[o.value] = true end
+  check(has.HL and has.LOH and not has.HS and not has.PWS, "r52: Paladin: Holy Light, Lay on Hands listed; no unknown Holy Shock, no Priest spells")
+  C_Spell = nil
+end
 print(errors == 0 and "ALL PASSED (modes)" or (errors .. " FAILED (modes)"))
 os.exit(errors == 0 and 0 or 1)

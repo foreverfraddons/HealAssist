@@ -256,7 +256,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 51, "revision line registered")
+check(S.rev == 52, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -1622,6 +1622,138 @@ do
   check(t and t.g1 and t.g1[1] == 64 and t.g1[2] == 640 and not m.haMoving, "r51: leaving mid-drag drops the block where it is")
   IsInRaid, GetNumGroupMembers = oldRaid, oldNum
   S.HealAssistLayout(); UpdateDrivers()
+end
+
+-- r52: Weakened Soul marker (priests), shields with the timers, EllesmereUI frames (experimental)
+do
+  local LK = S.db.global.healAssist.look
+  inCombat = false; secretMode = false
+  local oldClass = UnitClass
+  local kb = kid("party1")
+  kb.haSoul, kb.haSoulSig, kb.haSoulBy = nil, nil, nil
+  S.HealAssistAuraWatch(kb)
+  check(kb.haSoul == nil, "r52: no Weakened Soul marker for a Shaman")
+  UnitClass = function() return "Priest", "PRIEST" end
+  S.HealAssistAuraWatch(kb)
+  local c = kb.haSoul
+  check(c and c.__groupKey == "hasoul" and c.__gfilter == "HARMFUL" and c.__gmax == 1, "r52: Weakened Soul row: harmful, one icon")
+  check(c and c.__gcand and c.__gcand.includeSpellIDs and c.__gcand.includeSpellIDs[1] == 6788 and #c.__gcand.includeSpellIDs == 1, "r52: only Weakened Soul (6788)")
+  check(c and c.__unit == "party1" and c:IsShown(), "r52: on the person, shown")
+  local _, pos = S.HealAssistSoulLook(kb)
+  local hpos = S.db.global.healAssist.look.hotPos
+  check(pos ~= hpos and (pos == "TOPLEFT" or pos == "TOPRIGHT"), "r52: in the top corner the timers don't use (" .. tostring(hpos) .. " -> " .. pos .. ")")
+  LK.soul = false; S.HealAssistAuraWatch(kb)
+  check(not c:IsShown(), "r52: marker off")
+  LK.soul = true
+  UnitClass = oldClass
+  S.HealAssistAuraWatch(kb)
+  check(not c:IsShown(), "r52: hidden again for a non-priest")
+  -- Power Word: Shield / Earth Shield ids go with the timers
+  S.HealAssistHotDirty = true
+  local set = S.HealAssistHotIDs()
+  check(set[17] and set[10901] and set[974], "r52: shields (Power Word: Shield ranks, Earth Shield) in the timer list")
+  check(not set[1240826], "r52: still not Prayer of Mending's cast")
+  -- spell menus: your class only, "maybe" spells only when known, "+ Add another spell..." last
+  local opts = S.HealAssistSpellOptions()
+  local has = {}
+  for _, o in ipairs(opts) do has[o.value] = true end
+  check(has.HW and has.CH and not has.PWS and not has.HL and not has.ES and opts[#opts].value == "__add", "r52: Shaman menu: Shaman spells, no Earth Shield unknown, add-a-spell last")
+  -- EllesmereUI's frames through ClickCastFrames
+  _G.ClickCastFrames = nil
+  local hdr = newFrame("Frame", "EUIHeader", UIParent); hdr.__attr.showRaid = true
+  local ef = newFrame("Button", "EUIRaidFrame1", hdr); ef.__attr.unit = "party2"; ef.__attr.type1 = "target"; ef.__attr["*type2"] = "togglemenu"
+  ef.Health = newFrame("StatusBar", nil, ef); ef.Health.__w = 90
+  local pf = newFrame("Button", "EUIPlayerFrame", UIParent); pf.__attr.unit = "player"
+  ClickCastFrames = {}; ClickCastFrames[ef] = true                 -- handed over before we read the table
+  check(S.HAX.set(true) and LK.eui, "r52: switched on")
+  ClickCastFrames[pf] = true                                        -- handed over later (a player frame)
+  check(S.HAX.count() == 1 and S.HAX.frames[ef] and not S.HAX.frames[pf], "r52: only group frames get HealAssist clicks")
+  check(ClickCastFrames[ef] == true and ClickCastFrames[pf] == true, "r52: the table still answers who is in it")
+  check(ef.__attr.type1 == "spell" and ef.__attr.spell1 ~= nil, "r52: their frame's left click casts our heal: " .. tostring(ef.__attr.spell1))
+  check(ef.haZones and ef.haZones[1] and ef.haZones[1]:IsShown(), "r52: rank areas on their bar")
+  check(ef.haMarks and #ef.haMarks > 0 and ef.haMarks[1]:IsShown() and ef.marks == nil and ef.hp == nil and ef.over == nil, "r52: rank marks drawn on their bar (our fields are ha- named)")
+  check(ef.haZones[1].__attr.unit == nil and ef.haZones[1].__attr["useparent-unit"], "r52: their rank areas follow the frame's person (no fixed unit)")
+  check(ef.haWrapped, "r52: revive / hover snippets on their frame")
+  inCombat = true
+  ClickCastFrames[ef] = nil
+  check(S.HAX.frames[ef], "r52: taken back in combat = after the fight")
+  inCombat = false; S.HAX.onEvent("PLAYER_REGEN_ENABLED")
+  check(not S.HAX.frames[ef] and ef.__attr.type1 == "target" and ef.__attr.spell1 == nil and not ef.haZones[1]:IsShown() and not ef.haMarks[1]:IsShown(),
+    "r52: taken back: their own clicks again, no areas / marks")
+  check(ef.haOrig == nil, "r52: saved originals cleared (taken fresh next time)")
+  ClickCastFrames[ef] = true
+  check(S.HAX.frames[ef] and ef.__attr.type1 == "spell", "r52: handed over again")
+  -- unit-less at the pull: clicks ready
+  ef.__attr.unit = nil
+  S.HAX.onEvent("PLAYER_REGEN_DISABLED")
+  check(ef.__attr.type1 == "spell", "r52: empty frame has its clicks at the pull")
+  ef.__attr.unit = "party2"
+  -- someone else owns the table: refused
+  check(S.HAX.set(false) and not LK.eui and ef.__attr.type1 == "target" and getmetatable(ClickCastFrames) == nil and ClickCastFrames[ef], "r52: switched off: their clicks back, a plain table with the frames")
+  ClickCastFrames = setmetatable({}, {})
+  check(not S.HAX.set(true) and not LK.eui, "r52: refused while another click-caster owns the table")
+  ClickCastFrames = nil
+  -- the revive snippet's saved clicks are cleared when a frame is given back
+  check(S.HAX.set(true), "r52: on again")
+  ClickCastFrames[ef] = true
+  ef.__attr["ha-sv-type1"] = "spell"; ef.__attr["ha-sv-spell1"] = 939; ef.__attr["ha-deadclick"] = true; ef.__attr["ha-sv-shift-type2"] = "spell"
+  ClickCastFrames[ef] = nil
+  check(ef.__attr["ha-sv-type1"] == nil and ef.__attr["ha-sv-spell1"] == nil and ef.__attr["ha-deadclick"] == nil and ef.__attr["ha-sv-shift-type2"] == nil,
+    "r52: a dead-click's saved clicks don't come back on their frame")
+  -- another addon takes the table over while we have it: we step back and never write it again
+  ClickCastFrames[ef] = true
+  check(ef.__attr.type1 == "spell", "r52: bound before the take-over")
+  local theirs = setmetatable({}, {})
+  ClickCastFrames = theirs
+  ef.__attr.type1 = "theirs"; ef.__attr.spell1 = "EUI-own"
+  S.HAX.tick()
+  check(ef.__attr.type1 == "theirs" and ef.__attr.spell1 == "EUI-own" and not S.HAX.installed and not LK.eui and S.HAX.count() == 0, "r52: lost the table: our clicks come off, theirs stay")
+  S.HAX.set(false)
+  check(ClickCastFrames == theirs, "r52: switching off leaves their table alone")
+  -- a frame with a bar that fills upwards: clicks yes, rank areas / marks no
+  ClickCastFrames = nil
+  local vf = newFrame("Button", "EUIRaidFrameV", hdr); vf.__attr.unit = "party3"
+  vf.Health = newFrame("StatusBar", nil, vf); vf.Health.__w = 90
+  function vf.Health:GetOrientation() return "VERTICAL" end
+  check(S.HAX.set(true), "r52: on again (3)")
+  ClickCastFrames[vf] = true
+  check(vf.__attr.type1 == "spell" and not (vf.haZones[1] and vf.haZones[1]:IsShown()) and not (vf.haMarks[1] and vf.haMarks[1]:IsShown()),
+    "r52: upward-filling bar: clicks, no rank areas or marks")
+  -- an error inside our code never reaches the addon handing the frame over
+  local bad = newFrame("Button", "EUIBad", hdr)
+  bad.GetAttribute = function() error("boom") end
+  local okH = pcall(function() ClickCastFrames[bad] = true end)
+  check(okH, "r52: our error stays ours")
+  -- login during combat: switched on after the fight
+  S.HAX.set(false); ClickCastFrames = nil
+  LK.eui = true; inCombat = true
+  S.HAX.loginInstall()
+  check(not S.HAX.installed and LK.eui, "r52: login in combat: waits")
+  inCombat = false
+  S.HAX.loginInstall()
+  check(S.HAX.installed, "r52: on after the fight")
+  S.HAX.set(false); ClickCastFrames = nil
+  -- login while someone else owns the table: switched off, said once
+  ClickCastFrames = setmetatable({}, {}); LK.eui = true
+  local np = #S.printed
+  S.HAX.loginInstall()
+  check(not LK.eui and #S.printed == np + 1, "r52: another click-caster at login: off, one note")
+  ClickCastFrames = nil
+end
+-- r52: the Ranks tab's "+ Add another spell..." opens the spells window and keeps the spell shown
+do
+  local shown
+  local old = S.ShowHealAssistSpells
+  S.ShowHealAssistSpells = function() shown = true end
+  local rp = _G.CC_HealAssist and _G.CC_HealAssist.pages and _G.CC_HealAssist.pages[2]
+  if rp and rp.spell and rp.spell.select then
+    local before = rp.key
+    local ok = pcall(rp.spell.select, "__add")
+    check(ok and shown and rp.key == before, "r52: Ranks tab: add-a-spell opens the window, spell unchanged")
+  else
+    check(false, "r52: Ranks tab pane reachable for the test")
+  end
+  S.ShowHealAssistSpells = old
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

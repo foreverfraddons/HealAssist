@@ -7,7 +7,14 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next" },
+  { v = "next",
+    added = {
+      "Every healing spell of your class is built in, shown only to that class: Power Word: Shield, Penance, Prayer of Mending, Lay on Hands, Holy Shock, Light's Vigil, Beacon of Light, Earth Shield, Swiftmend, Lifebloom, Nourish (talent and WoW Forever spells appear once you know them).",
+      "Weakened Soul marker for priests: a red-ringed icon with the time left on anyone who has it, drawn by the game - also in combat. Power Word: Shield and Earth Shield show with the heal-over-time timers.",
+      "Adding your own spells is easier to find: a \"+ Add a spell...\" button on the Clicks tab, and at the bottom of every spell menu.",
+      "Experimental: your HealAssist clicks, rank areas and rank marks on EllesmereUI's raid and party frames, and other raid frames that hand their clicks over the way Clique works (Frames tab, \"Use on EllesmereUI's frames\" - EllesmereUI's own click-casting must be off).",
+    },
+  },
   { v = "1.0.3",
     added = {
       "Layout mode (Frames tab or /healassist layout): move your frames on a grid like EverArrow - each raid group is its own block, Ctrl or Shift + click picks several to drag together, and the party, 10, 20 and 40 sizes each keep their own layout, picked by your group size. It replaces Lock the frames and the drag bar.",

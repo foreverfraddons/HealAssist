@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 51
+local REV = 52
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -58,8 +58,25 @@ local SPELLS = {
   REJ   = { class = "DRUID",   name = "Rejuvenation",        hot = true, ids = { 774, 1058, 1430, 2090, 2091, 3627, 8910, 9839, 9840, 9841, 25299 } },
   HL    = { class = "PALADIN", name = "Holy Light",          ids = { 635, 639, 647, 1026, 1042, 3472, 10328, 10329, 25292 } },
   FOL   = { class = "PALADIN", name = "Flash of Light",      ids = { 19750, 19939, 19940, 19941, 19942, 19943 } },
+  -- r52: every class's healing spells built in (user: "make all class base healing spells added by default, but
+  -- only show them to the respective class"). aura = its buff shows with the timers (not a heal over time);
+  -- maybe = talent / WoW Forever spell: listed only once you know it; byName = WoW Forever's own ids are
+  -- found in your spellbook by name (ranks "Rank N" when it lists them). Prayer of Mending / Light's Vigil's
+  -- timers are their buffs' ids (HOT_AURAS), not the casts'.
+  PWS   = { class = "PRIEST",  name = "Power Word: Shield",  aura = true, ids = { 17, 592, 600, 3747, 6065, 6066, 10898, 10899, 10900, 10901 } },
+  PEN   = { class = "PRIEST",  name = "Penance",             maybe = true, byName = true, ids = {} },
+  POM   = { class = "PRIEST",  name = "Prayer of Mending",   maybe = true, byName = true,       ids = { 401859, 1240826, 1240827 } },
+  HS    = { class = "PALADIN", name = "Holy Shock",          maybe = true, ids = { 20473, 20929, 20930 } },
+  LOH   = { class = "PALADIN", name = "Lay on Hands",        ids = { 633, 2800, 10310 } },
+  LV    = { class = "PALADIN", name = "Light's Vigil",       maybe = true, byName = true,       ids = {} },
+  BOL   = { class = "PALADIN", name = "Beacon of Light",     maybe = true, aura = true, byName = true, ids = {} },
+  ES    = { class = "SHAMAN",  name = "Earth Shield",        maybe = true, aura = true, byName = true, ids = { 974 } },
+  SWM   = { class = "DRUID",   name = "Swiftmend",           maybe = true, ids = { 18562 } },
+  LB    = { class = "DRUID",   name = "Lifebloom",           maybe = true, hot = true, byName = true, ids = {} },
+  NOU   = { class = "DRUID",   name = "Nourish",             maybe = true, byName = true, ids = {} },
 }
-local ORDER = { "HW", "LHW", "CH", "RT", "GH", "HEAL", "LH", "FH", "RENEW", "POH", "HT", "RG", "REJ", "WG", "HL", "FOL" }
+local ORDER = { "HW", "LHW", "CH", "RT", "ES", "GH", "HEAL", "LH", "FH", "RENEW", "POH", "PWS", "PEN", "POM", "HT", "RG", "REJ", "WG", "LB", "SWM", "NOU",
+  "HL", "FOL", "HS", "LOH", "LV", "BOL" }
 -- auras that heal over time but aren't a spell above (other spell IDs of the same effect):
 -- Riptide / Wild Growth's Season of Discovery IDs, Prayer of Mending's buff on its target (Forever + SoD)
 local HOT_AURAS = { 408521, 408120, 1240848, 1240849, 401877,
@@ -74,16 +91,19 @@ S.HEALASSIST_SPELLS = SPELLS
 
 -- custom spells (any class) live in SPELLS too, keyed "X<spellID>", custom = true
 local syncCustom, customKeys, customSynced = nil, {}, false
-local function classKeys()
+-- r52: S.HARK.off[key] = a "maybe" spell you don't know (left out of the menus); all = true: every key of your class
+S.HARK = { off = {} }
+local function classKeys(all)
   if syncCustom and not customSynced then syncCustom() end
-  local out, cls = {}, myClass()
-  for _, k in ipairs(ORDER) do if SPELLS[k].class == cls then out[#out + 1] = k end end
+  if not all and S.HARK.ensure then S.HARK.ensure() end
+  local out, cls, off = {}, myClass(), S.HARK.off
+  for _, k in ipairs(ORDER) do if SPELLS[k].class == cls and (all or not off[k]) then out[#out + 1] = k end end
   for _, k in ipairs(customKeys) do if SPELLS[k] then out[#out + 1] = k end end
   return out
 end
 
 -- what HealAssist does for this class:
---   "heal" - the class has heals (built in or added on the Clicks tab's "Your spells...")
+--   "heal" - the class has heals (built in or added on the Clicks tab's "+ Add a spell...")
 --   "cure" - no heals, but the class has a built-in cure (Mage: Remove Lesser Curse): the
 --            frames become decurse frames - left click cures, cure buttons + debuff colours
 --   "off"  - no heals and no cures (Warrior, Rogue, Hunter, Warlock): no frames
@@ -163,7 +183,9 @@ local function buildRanks()
   rankCache = {}
   S.HealAssistHotDirty = true            -- the heal-over-time spell list follows the ranks
   local book = scanBook()
-  for _, key in ipairs(classKeys()) do
+  local off = {}
+  S.HARK.off = off
+  for _, key in ipairs(classKeys(true)) do
     local sp = SPELLS[key]
     local name = spellName(sp.ids[1] or sp.baseID) or sp.name
     local by = {}
@@ -175,6 +197,17 @@ local function buildRanks()
       -- a spell without ranks (Cleanse, Power Word: Shield...) or one the spellbook lists without "Rank N"
       by[1] = sp.baseID; unranked = true
     end
+    if sp.byName and next(by) == nil then
+      -- r52: a WoW Forever spell the spellbook lists without "Rank N": the game finds its id by name
+      local id
+      if C_Spell and C_Spell.GetSpellInfo then local t = try(C_Spell.GetSpellInfo, sp.name); if type(t) == "table" then id = t.spellID end end
+      if not id and GetSpellInfo then
+        local ok, _, _, _, _, _, _, sid = pcall(GetSpellInfo, sp.name)
+        if ok then id = sid end
+      end
+      if type(id) == "number" and not isSecret(id) and knownID(id) then by[1] = id; unranked = true end
+    end
+    if sp.maybe and next(by) == nil then off[key] = true end
     local list = {}
     for r in pairs(by) do list[#list + 1] = r end
     table.sort(list)
@@ -192,6 +225,7 @@ local function ranks(key)
   if not rankCache then buildRanks() end
   return rankCache[key]
 end
+S.HARK.ensure = function() if not rankCache then buildRanks() end end
 local function knownKey(key) local R = ranks(key); return R and R.max ~= nil end
 local function sname(key) local R = ranks(key); return (R and R.name) or (SPELLS[key] and SPELLS[key].name) or tostring(key) end
 local function topRank(key)        -- highest rank there is (switched-off ranks count: their chip / pin must stay)
@@ -220,6 +254,7 @@ local LOOK = {
   rangeFade = true, rangeAlpha = 0.4, classColor = true, castBy = "id", at = nil, healthText = "percent", selfTest = false, zones = true,
   dispel = "right", dispelSize = 16, dispelColor = true, dispelText = true, dispelMine = true, dispelIdle = 0.3, dispelEngine = true, dispelWash = 0.15, rankRange = 50, hots = true, hotWho = "mine", hotSize = 14, hotMax = 3, hotPos = "TOPLEFT", roles = true, roleSize = 16, debuffs = true, debuffSize = 14, debuffMax = 3, deadRes = true,
   reach = true, reachCH = 12.5, reachWG = 15,
+  soul = true, eui = false,
   sortScope = "group", combatVis = "off", fadeAlpha = 0.35, groupLabels = true, lgrid = true, lsnap = true, lgridSize = 16,
 }
 
@@ -693,10 +728,11 @@ local function layoutMarks(b, key)
   if key then sig = sig .. rwEntry(key).marks end
   if b.haMarkSig == sig then return end
   b.haMarkSig = sig
-  for _, m in ipairs(b.marks) do m:Hide() end
-  for _, m in ipairs(b.markNums) do m:Hide() end
-  if not key or not l.marks then return end
-  local w = b.hp:GetWidth()
+  for _, m in ipairs(b.haMarks or b.marks) do m:Hide() end
+  for _, m in ipairs(b.haMarkNums or b.markNums) do m:Hide() end
+  if not key or not l.marks or b.haNoRanks then return end
+  local hp, over, marks, nums = b.haHp or b.hp, b.haOver or b.over, b.haMarks or b.marks, b.haMarkNums or b.markNums   -- r52: ha- fields on other addons' frames
+  local w = hp:GetWidth()
   if not w or w <= 0 then w = (l.w or 90) - 2 end
   local i, lastX = 0, nil
   for idx, win in ipairs(rankWindows(key)) do
@@ -705,12 +741,12 @@ local function layoutMarks(b, key)
     if (idx > 1 or win.hi < 1) and x > 2 and x < w - 1 and (not lastX or math.abs(lastX - x) >= 6) then
       lastX = x
       i = i + 1
-      local m = b.marks[i]
-      if not m then m = b.over:CreateTexture(nil, "OVERLAY"); m:SetColorTexture(0, 0, 0, 0.6); m:SetSize(2, 4); b.marks[i] = m end
-      m:ClearAllPoints(); m:SetPoint("TOP", b.hp, "TOPLEFT", x, 0); m:Show()
+      local m = marks[i]
+      if not m then m = over:CreateTexture(nil, "OVERLAY"); m:SetColorTexture(0, 0, 0, 0.6); m:SetSize(2, 4); marks[i] = m end
+      m:ClearAllPoints(); m:SetPoint("TOP", hp, "TOPLEFT", x, 0); m:Show()
       if l.markNums then
-        local n = b.markNums[i]
-        if not n then n = b.over:CreateFontString(nil, "OVERLAY"); n:SetFont(STANDARD_TEXT_FONT, 8, "OUTLINE"); n:SetTextColor(1, 1, 1, 0.8); b.markNums[i] = n end
+        local n = nums[i]
+        if not n then n = over:CreateFontString(nil, "OVERLAY"); n:SetFont(STANDARD_TEXT_FONT, 8, "OUTLINE"); n:SetTextColor(1, 1, 1, 0.8); nums[i] = n end
         n:ClearAllPoints(); n:SetPoint("TOP", m, "BOTTOM", 0, -1); n:SetText(win.r); n:Show()
       end
     end
@@ -825,7 +861,7 @@ end
 -- raid look as laid out right now (the layout waits for the end of a fight, so the rest waits with it)
 RAID.applied = false
 function RAID.frame(b)
-  return RAID.applied and b and not b.haMag and b ~= S.HealAssistSelfBtn and true or false
+  return RAID.applied and b and not b.haMag and not b.haForeign and b ~= S.HealAssistSelfBtn and true or false
 end
 function RAID.dims(forTest)
   local l = L()
@@ -1284,7 +1320,7 @@ local function updateClicks(b, forCombat)
   setAttr(b, "ha-res", RAID.revive())
   RAID.keyAttrs(b, u, forCombat)
   if S.HealAssistZones then S.HealAssistZones(b) end
-  if b.haMag then return end           -- the magnifier changes person in combat: no fixed-unit parts
+  if b.haMag or b.haForeign then return end   -- the magnifier changes person in combat: no fixed-unit parts (r52: nor other addons' frames)
   if S.HealAssistDispelButtons then S.HealAssistDispelButtons(b) end
   if S.HealAssistAuraWatch then pcall(S.HealAssistAuraWatch, b) end
 end
@@ -1315,7 +1351,7 @@ local function makeZone(b, i)
   z:SetAttribute("useparent-unit", true)
   z:SetAttribute("unit", b:GetAttribute("unit"))
   z:RegisterForClicks("AnyUp")
-  z:SetFrameLevel(b:GetFrameLevel() + 8)
+  z:SetFrameLevel(((b.haForeign and b.over) and b.over:GetFrameLevel() or b:GetFrameLevel()) + 8)   -- r52: above another addon's bar
   local hl = z:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.16)
   -- r46: the hovered zone's sides drawn clearly (user: "hard to see the dividing line" on raid frames):
   -- a 2 px gold line on each side with a dark 1 px shadow inside it, readable on a green bar too
@@ -1352,7 +1388,9 @@ function S.HealAssistZones(b)
   if b.haZonePre == pre and nowT - (b.haZoneAt or 0) < 1 then return end
   b.haZonePre, b.haZoneAt = pre, nowT
   local zonesDef = {}
-  if raidOn then
+  if b.haNoRanks then
+    -- r52: another addon's bar that fills up / down or right to left: no rank areas (they'd be wrong)
+  elseif raidOn then
     -- raid: three tiers (heavy on the left, where a low bar ends) or no zones at all
     if tierR then
       for i = 1, 3 do
@@ -1376,7 +1414,7 @@ function S.HealAssistZones(b)
     return
   end
   -- layout (only when something changed)
-  local W = max(1, (b:GetWidth() or l.w) - 2)
+  local W = max(1, (((b.haForeign and b.haHp) or b):GetWidth() or l.w) - 2)
   local parts = { key, floor(W + 0.5), floor((b:GetHeight() or l.h) + 0.5) }
   for _, zd in ipairs(zonesDef) do parts[#parts + 1] = tostring(zd.r) .. "/" .. zd.lo .. "/" .. zd.hi end
   local sig = table.concat(parts, ":")
@@ -1388,8 +1426,9 @@ function S.HealAssistZones(b)
       local x1, x2 = floor(1 + zd.lo * W + 0.5), floor(1 + zd.hi * W + 0.5)
       if i == 1 then x1 = 0 end
       if i == #zonesDef then x2 = W + 2 end
-      z:SetPoint("TOPLEFT", b, "TOPLEFT", x1, 0)
-      z:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", x1, 0)
+      local zb = (b.haForeign and b.haHp) or b                -- r52: on another addon's frame: over its health bar
+      z:SetPoint("TOPLEFT", zb, "TOPLEFT", x1, 0)
+      z:SetPoint("BOTTOMLEFT", zb, "BOTTOMLEFT", x1, 0)
       z:SetWidth(max(1, x2 - x1))
       z:Show()
     end
@@ -1400,7 +1439,7 @@ function S.HealAssistZones(b)
   local unit = b:GetAttribute("unit")
   for i, zd in ipairs(zonesDef) do
     local z = b.haZones[i]
-    setAttr(z, "unit", (not b.haMag) and unit or nil)       -- the magnifier's zones follow it (useparent-unit)
+    setAttr(z, "unit", (not b.haMag and not b.haForeign) and unit or nil)   -- the magnifier's zones follow it (useparent-unit); r52: so do other addons' frames' (their header moves people in combat)
     local miss = (1 - (zd.lo + zd.hi) / 2) * 100
     z.haRankText = zd.r and ((zd.tier and (zd.tier .. ": ") or "") .. sname(key) .. " Rank " .. zd.r) or "nothing (not hurt enough)"
     for _, mod in ipairs(MODS) do
@@ -2055,7 +2094,7 @@ local function hotIDs()
     local function add(id) if id and not set[id] then set[id] = true; n = n + 1 end end
     for _, id in ipairs(HOT_AURAS) do add(id) end
     for key, sp in pairs(SPELLS) do
-      if sp.hot or sp.custom then
+      if sp.hot or sp.custom or sp.aura then         -- r52: aura = shields (Power Word: Shield, Earth Shield...)
         for _, id in ipairs(sp.ids or EMPTY_W) do add(id) end
         add(sp.baseID)
         -- the ids the spellbook really has (WoW Forever has second sets of ranks, e.g. Renew 425268-425277)
@@ -2063,7 +2102,7 @@ local function hotIDs()
       end
     end
     local mine = false                       -- does my class have a heal over time (or a spell of my own)?
-    for _, key in ipairs(myKeys) do if SPELLS[key] and (SPELLS[key].hot or SPELLS[key].custom) then mine = true end end
+    for _, key in ipairs(myKeys) do if SPELLS[key] and (SPELLS[key].hot or SPELLS[key].custom or SPELLS[key].aura) then mine = true end end
     hotCache.set, hotCache.n, hotCache.mine, hotCache.ver = set, n, mine, hotCache.ver + 1
   end
   return hotCache.set, hotCache.ver, hotCache.mine
@@ -2249,6 +2288,50 @@ local function watchDebuffs(b, u, open)
   if not b.haDebuffs:IsShown() then hotSwitch(b.haDebuffs, true); fresh = true end
   if fresh and b.haDebuffs.UpdateAllAuras then pcall(b.haDebuffs.UpdateAllAuras, b.haDebuffs) end
 end
+-- r52: Weakened Soul (anyone's) as one icon with its time left, in the top corner the heal-over-time row
+-- doesn't use - drawn by the game, so also in combat (user: "option a": see it, then pick the click)
+S.HEALASSIST_SOUL = { 6788 }
+local function dressSoul(btn, size)
+  dressHot(btn, size)
+  local ring = btn:CreateTexture(nil, "BACKGROUND", nil, 1)
+  ring:SetPoint("TOPLEFT", -2, 2); ring:SetPoint("BOTTOMRIGHT", 2, -2); ring:SetColorTexture(0.9, 0.15, 0.15, 1)
+end
+local function soulLook(b)
+  local hpos, want = RAID.hotSpot(b)
+  local pos = (hpos == "TOPRIGHT") and "TOPLEFT" or "TOPRIGHT"
+  local size = max(8, min(want, floor((b:GetHeight() or 36) - 6)))
+  return size, pos
+end
+S.HealAssistSoulLook = soulLook
+local function watchSoul(b, u, open)
+  local l = L()
+  if not l.soul or myClass() ~= "PRIEST" or engine.ok == false or engine.soulFail then
+    if b.haSoul and b.haSoul:IsShown() then hotSwitch(b.haSoul, false) end
+    return
+  end
+  local size, pos = soulLook(b)
+  local sig = size .. "|" .. pos .. (pos == "TOPLEFT" and ("+" .. RAID.roleSize(b)) or "")
+  b.haSoulBy = b.haSoulBy or {}
+  if b.haSoulSig ~= sig then
+    local c = b.haSoulBy[sig]
+    if not c then
+      if not open then waitFor(b) return end
+      local why
+      c, why = makeRow(b, "hasoul", size, 1, "HARMFUL", pos, S.HEALASSIST_SOUL, dressSoul, 4)
+      if not c then
+        if why ~= "no container" then engine.soulFail, engine.soulWhy = true, why end
+        return
+      end
+      b.haSoulBy[sig] = c
+    end
+    if b.haSoul and b.haSoul ~= c then hotSwitch(b.haSoul, false) end
+    b.haSoul, b.haSoulSig, b.haSoulUnit = c, sig, nil
+  end
+  local fresh = false
+  if b.haSoulUnit ~= u then b.haSoulUnit = u; pcall(b.haSoul.SetUnit, b.haSoul, u); fresh = true end
+  if not b.haSoul:IsShown() then hotSwitch(b.haSoul, true); fresh = true end
+  if fresh and b.haSoul.UpdateAllAuras then pcall(b.haSoul.UpdateAllAuras, b.haSoul) end
+end
 engine.debuffFrames = function()
   local n = 0
   for _, b in ipairs(kids) do if b.haDebuffs and b.haDebuffs:IsShown() then n = n + 1 end end
@@ -2300,6 +2383,7 @@ function S.HealAssistAuraWatch(b)
   local u = b:GetAttribute("unit")
   pcall(watchHots, b, u, auraOpen())
   pcall(watchDebuffs, b, u, auraOpen())
+  pcall(watchSoul, b, u, auraOpen())
   local want = l.dispelEngine and (l.dispelColor or l.dispel ~= "off")
   if not want or engine.ok == false then
     if b.haWatch then b.haWatch:Hide() end
@@ -3141,6 +3225,261 @@ local function savePos()
   local p, _, rp, x, y = anchor:GetPoint()
   L().at = { p, rp, x, y }
 end
+---------------------------------------------------------------------------
+-- r52 (experimental): HealAssist's clicks and rank zones on other addons' raid frames - EllesmereUI's
+-- (user: "build 3 as experimental, is there anyway we can draw the ranks").
+-- The standard hand-off (as Clique): frames that want click-casting are put in the global table
+-- ClickCastFrames. EllesmereUI does that for its raid / party frames while its own click-casting is off.
+-- We become that table's reader: each group frame handed over gets HealAssist's clicks (spells, ranks,
+-- target / menu routing, revive on a dead person), the rank areas on its bar and the rank marks. Any addon
+-- handing group frames over this way gets them (Clique's protocol). Our own frames are untouched.
+---------------------------------------------------------------------------
+do
+local X = { known = {}, frames = {}, list = {}, add = {}, drop = {}, n = 0 }
+S.HAX = X
+local NONE = {}
+-- only group frames (a party / raid header's buttons), not player / target frames
+local function groupish(f)
+  local p = f.GetParent and f:GetParent()
+  if not p or not p.GetAttribute then return false end
+  return p:GetAttribute("showRaid") ~= nil or p:GetAttribute("showParty") ~= nil or p:GetAttribute("groupFilter") ~= nil
+end
+X.groupish = groupish
+local function usable(f)
+  return type(f) == "table" and type(f.GetAttribute) == "function" and type(f.SetAttribute) == "function"
+end
+local function relist()
+  wipe(X.list)
+  for f in pairs(X.frames) do X.list[#X.list + 1] = f end
+end
+-- what the frame had before us: put back when it leaves (or the feature is switched off)
+local function keepOrig(f)
+  if f.haOrig then return end
+  local o = {}
+  for _, mod in ipairs(MODS) do
+    local pre = mod ~= "" and (mod .. "-") or ""
+    for btn = 1, 5 do
+      for _, a in ipairs({ "type", "spell", "macrotext" }) do local k = pre .. a .. btn; o[k] = f:GetAttribute(k) or false end
+    end
+  end
+  f.haOrig = o
+end
+-- the snippets (revive, hover) need HealAssist's secure handler - made here when our own frames are off
+local function secureReady()
+  if not S.HealAssistSecureFrame and not combat() then
+    S.HealAssistSecureFrame = CreateFrame("Frame", "CC_HealAssistSecure", UIParent, "SecureHandlerBaseTemplate")
+  end
+  return S.HealAssistSecureFrame
+end
+local function wrapAll(f)
+  if not secureReady() then return end
+  RAID.wrap(f)                                     -- does nothing once done
+  for _, z in ipairs(f.haZones or NONE) do RAID.wrap(z) end
+end
+-- our parts on their frame use ha- names only (never their own fields)
+-- what we wrote last (to tell later whether another addon has written over it since)
+local function remember(f)
+  if not f.haOrig then return end
+  f.haMine = f.haMine or {}
+  for k in pairs(f.haOrig) do f.haMine[k] = f:GetAttribute(k) end
+end
+local function prep(f)
+  if f.haForeignPrep then return end
+  f.haForeignPrep = true
+  f.haA = f.haA or {}; f.haLabel = f.haLabel or {}
+  f.haZones = f.haZones or {}
+  local hp = f.Health or f.health or f.HealthBar or f.healthBar
+  if type(hp) ~= "table" or type(hp.GetWidth) ~= "function" then hp = f end
+  f.haHp = hp
+  -- a bar filling up / down or right to left: clicks yes, rank areas and marks no
+  local vert = hp.GetOrientation and hp:GetOrientation() == "VERTICAL"
+  local rev = hp.GetReverseFill and hp:GetReverseFill()
+  f.haNoRanks = (vert or rev) and true or nil
+  f.haOver = CreateFrame("Frame", nil, f)
+  f.haOver:SetAllPoints(hp)
+  f.haOver:SetFrameLevel((hp.GetFrameLevel and hp:GetFrameLevel() or 1) + 6)
+  f.haMarks, f.haMarkNums = {}, {}
+end
+local function bind(f)
+  if X.frames[f] then return end
+  keepOrig(f); prep(f)
+  f.haForeign = true
+  X.frames[f] = true
+  relist()
+  local ok, err = pcall(updateClicks, f)
+  if not ok and S.report then S.report(err) end
+  remember(f)
+  wrapAll(f)
+  pcall(layoutMarks, f, primaryKey())
+end
+local function unbind(f)
+  if not X.frames[f] then return end
+  X.frames[f] = nil
+  relist()
+  -- their clicks back - unless another addon has written its own since (then those stay as they are)
+  local o, mine, ours = f.haOrig or {}, f.haMine or {}, true
+  for k in pairs(o) do if f:GetAttribute(k) ~= mine[k] then ours = false break end end
+  if ours then for k, v in pairs(o) do setAttr(f, k, v or nil) end end
+  f.haMine = nil
+  for i = 1, 5 do setAttr(f, "ha-key" .. i, nil) end
+  setAttr(f, "ha-res", nil); setAttr(f, "ha-raid", nil); setAttr(f, "ha-blind", nil)
+  -- the revive snippet's saved clicks: left there, it would put our heal back on their next click
+  f:SetAttribute("ha-deadclick", nil)
+  for _, mod in ipairs(MODS) do
+    local pre = mod ~= "" and (mod .. "-") or ""
+    for btn = 1, 5 do f:SetAttribute("ha-sv-" .. pre .. "type" .. btn, nil); f:SetAttribute("ha-sv-" .. pre .. "spell" .. btn, nil) end
+  end
+  for i = 1, 5 do f:SetAttribute("ha-sv-type-hakey" .. i, nil); f:SetAttribute("ha-sv-spell-hakey" .. i, nil) end
+  for _, z in ipairs(f.haZones or NONE) do z:Hide() end
+  f.haZoneSig, f.haZonePre, f.haMarkSig = nil, nil, nil
+  for _, m in ipairs(f.haMarks or NONE) do m:Hide() end
+  for _, m in ipairs(f.haMarkNums or NONE) do m:Hide() end
+  f.haForeign, f.haOrig = nil, nil
+end
+-- a frame handed over / taken back (from the ClickCastFrames table); in combat: after the fight
+local function handed(f, on)
+  if not usable(f) then return end
+  X.known[f] = on and true or nil
+  if combat() then
+    if on then X.add[f], X.drop[f] = true, nil else X.drop[f], X.add[f] = true, nil end
+    return
+  end
+  if on and L().eui and groupish(f) then bind(f) else unbind(f) end
+end
+-- called by the other addon (through the table): never let our error reach their code
+function X.handed(f, on)
+  local ok, err = pcall(handed, f, on)
+  if not ok and S.report then S.report(err) end
+end
+-- another addon took the table over (e.g. EllesmereUI's own click-casting switched on): step back -
+-- their clicks win, and we never write the table again
+function X.lost()
+  if not X.installed or rawget(_G, "ClickCastFrames") == X.proxy then return false end
+  if combat() then return true end
+  local all = {}
+  for i, f in ipairs(X.list) do all[i] = f end
+  for _, f in ipairs(all) do pcall(unbind, f) end
+  X.installed, X.proxy = false, nil
+  L().eui = false
+  S:Print("HealAssist: another addon took over click-casting on those frames (EllesmereUI's own click-casting?) - HealAssist's clicks are off there now.")
+  if S.RefreshHealAssist then pcall(S.RefreshHealAssist, S) end      -- the Frames tab's tick box follows
+  return true
+end
+function X.flush()
+  if combat() then return end
+  for f in pairs(X.add) do if X.known[f] and L().eui and groupish(f) then pcall(bind, f) end end
+  for f in pairs(X.drop) do pcall(unbind, f) end
+  wipe(X.add); wipe(X.drop)
+end
+function X.count() return #X.list end
+-- refresh every frame's clicks (forCombat: the pull - empty frames get clicks ready too)
+function X.update(forCombat, reset)
+  if combat() or X.lost() then return end
+  local key = primaryKey()
+  for _, f in ipairs(X.list) do
+    if reset then f.haMarkSig, f.haZonePre = nil, nil end
+    pcall(updateClicks, f, forCombat)
+    remember(f)
+    wrapAll(f)
+    pcall(layoutMarks, f, key)
+  end
+end
+function X.refresh() X.update(false, true) end
+-- every 0.3 s out of combat (people move between frames)
+function X.tick()
+  if combat() or #X.list == 0 or X.lost() then return end
+  local key = primaryKey()
+  for _, f in ipairs(X.list) do
+    if f:IsVisible() then
+      pcall(updateClicks, f)
+      remember(f)
+      wrapAll(f)
+      pcall(layoutMarks, f, key)
+    end
+  end
+end
+-- take over the ClickCastFrames table (refused when another addon reads it: EllesmereUI's own
+-- click-casting or Clique - then theirs runs and ours stays off)
+function X.install()
+  if X.installed then return true end
+  local cur = rawget(_G, "ClickCastFrames")
+  if type(cur) == "table" and getmetatable(cur) ~= nil then
+    X.why = "another addon already does click-casting on those frames (EllesmereUI's own click-casting, or Clique) - switch that off first."
+    return false
+  end
+  if combat() then X.why = "after this fight."; return false end
+  X.installed = true
+  X.proxy = setmetatable({}, {
+    __newindex = function(_, f, v) X.handed(f, not (v == nil or v == false)) end,
+    __index = function(_, f) return X.known[f] end,
+  })
+  _G.ClickCastFrames = X.proxy
+  if type(cur) == "table" then for f, v in pairs(cur) do if v then X.handed(f, true) end end end
+  if not X.ticker and C_Timer and C_Timer.NewTicker then
+    X.ticker = C_Timer.NewTicker(0.3, function() local ok, err = pcall(X.tick); if not ok and S.report then S.report(err) end end)
+  end
+  if not X.ev then
+    X.ev = CreateFrame("Frame")
+    X.ev:RegisterEvent("PLAYER_REGEN_DISABLED"); X.ev:RegisterEvent("PLAYER_REGEN_ENABLED"); X.ev:RegisterEvent("GROUP_ROSTER_UPDATE")
+    X.ev:SetScript("OnEvent", function(_, e) X.onEvent(e) end)
+  end
+  return true
+end
+function X.onEvent(e)
+  if not X.installed then return end
+  if e == "PLAYER_REGEN_DISABLED" then X.update(true)          -- the last moment clicks may change
+  elseif e == "PLAYER_REGEN_ENABLED" then X.flush(); X.update()
+  elseif e == "GROUP_ROSTER_UPDATE" then X.update() end
+end
+-- switch off: every frame gets its own clicks back; the table becomes a plain one again (with the
+-- frames still in it) so the frames' addon, or another click-caster, finds them
+function X.uninstall()
+  if not X.installed then return true end
+  if combat() then X.why = "after this fight."; return false end
+  if X.lost() then return true end                 -- not ours any more: leave their table alone
+  local all = {}
+  for i, f in ipairs(X.list) do all[i] = f; pcall(updateClicks, f); remember(f) end   -- a revive swap just now counts as ours
+  for _, f in ipairs(all) do pcall(unbind, f) end
+  local plain = {}
+  for f in pairs(X.known) do plain[f] = true end
+  _G.ClickCastFrames = plain
+  X.installed, X.proxy = false, nil
+  return true
+end
+-- the setting (Frames tab / login)
+function X.set(on)
+  if on then
+    if not X.install() then S:Print("HealAssist: can't use EllesmereUI's frames yet: " .. tostring(X.why)); return false end
+    L().eui = true
+    for f in pairs(X.known) do if groupish(f) then pcall(bind, f) end end
+    if #X.list == 0 then S:Print("HealAssist: on - no EllesmereUI raid frames handed over yet. Its own click-casting must be off (EllesmereUI raid frames > Click casting).") end
+  else
+    if not X.uninstall() then S:Print("HealAssist: " .. tostring(X.why)); return false end
+    L().eui = false
+  end
+  return true
+end
+-- at login: after our own LOGIN work (so the secure handler exists); in combat (a /reload in a fight):
+-- after it; another click-caster owns the table: off, said once
+local function loginInstall()
+  if not L().eui or X.installed then return end
+  if combat() then
+    local w = CreateFrame("Frame")
+    w:RegisterEvent("PLAYER_REGEN_ENABLED")
+    w:SetScript("OnEvent", function(self) self:UnregisterAllEvents(); loginInstall() end)
+    return
+  end
+  if X.install() then
+    for f in pairs(X.known) do if groupish(f) then pcall(bind, f) end end
+  else
+    L().eui = false
+    S:Print("HealAssist: EllesmereUI frames switched off: " .. tostring(X.why))
+  end
+end
+X.loginInstall = loginInstall
+S:Listen("LOGIN", function() if C_Timer and C_Timer.After then C_Timer.After(0, loginInstall) else loginInstall() end end)
+end
+
 local ticker
 local tickN = 0
 local testTickRef
@@ -3398,7 +3737,7 @@ buildFrames = function()
   anchor.handle = h
   anchor:SetSize(20, 20)
 
-  secure = CreateFrame("Frame", "CC_HealAssistSecure", UIParent, "SecureHandlerBaseTemplate")
+  secure = S.HealAssistSecureFrame or CreateFrame("Frame", "CC_HealAssistSecure", UIParent, "SecureHandlerBaseTemplate")   -- r52: may exist already (EllesmereUI frames)
   S.HealAssistSecureFrame = secure
   header = CreateFrame("Frame", "CC_HealAssistGroup", anchor, "SecureGroupHeaderTemplate")
   header:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
@@ -3933,7 +4272,8 @@ syncCustom = function()
     for _, k in ipairs(ORDER) do
       local sp = SPELLS[k]
       if sp.class == cls and not into then
-        if sp.name:lower() == nm then into = k end
+        -- r52: a by-name built-in (WoW Forever spell) only takes your copy when it already knows its id
+        if sp.name:lower() == nm and not sp.byName then into = k end
         for _, x in ipairs(sp.ids) do if x == id then into = k end end
       end
     end
@@ -4099,6 +4439,7 @@ local function refreshAll()
   if S.HealAssistLiveHandler then S.HealAssistLiveHandler() end
   curveState.sig = nil
   if header and not combat() then for _, b in ipairs(kids) do b.haMarkSig = nil; b.haZonePre = nil; updateClicks(b) end end
+  if S.HAX and S.HAX.installed then S.HAX.refresh() end      -- r52: other addons' frames too
   curveState.sig = nil
 end
 S.HealAssistRefreshAll = function() refreshAll() end
@@ -4107,8 +4448,10 @@ local function spellOptions()
   for _, k in ipairs(classKeys()) do
     out[#out + 1] = { value = k, text = sname(k) .. (knownKey(k) and "" or " |cff777777(not learned)|r") }
   end
+  out[#out + 1] = { value = "__add", text = "|cff55ff55+ Add another spell...|r" }   -- r52: adding your own spells, in reach
   return out
 end
+S.HealAssistSpellOptions = spellOptions
 local function rankOptions(key)
   local out = {}
   local R = ranks(key)
@@ -4119,7 +4462,7 @@ local function rankOptions(key)
 end
 
 local function buildClicks(p)
-  local hint = UI:Text(p, "|cffaaaaaaPick what each click does on a HealAssist frame. |cffffd100Rank by where you click|r|cffaaaaaa = the health bar is cut into one area per rank (steps on the Ranks tab): click where the green bar ends and that area's rank is cast - also in combat.|r", "small")
+  local hint = UI:Text(p, "|cffaaaaaaPick what each click does on a HealAssist frame. |cffffd100Rank by where you click|r|cffaaaaaa = the health bar is cut into one area per rank (steps on the Ranks tab): click where the green bar ends and that area's rank is cast - also in combat. A spell missing? |cff55ff55+ Add a spell...|r |cffaaaaaa(bottom left).|r", "small")
   hint:SetPoint("TOPLEFT", 14, -6); hint:SetWidth(W - 28); hint:SetJustifyH("LEFT")
   p.hint, p.hintHeal = hint, hint:GetText()
   local sf, child = UI:Scroll(p, W - 16, 320)
@@ -4141,7 +4484,10 @@ local function buildClicks(p)
       changed()
     end)
     row.kind:SetPoint("TOPLEFT", 108, y)
-    row.spell = UI:Dropdown(child, 150, spellOptions, nil, function(v) cur().key = v; changed() end)
+    row.spell = UI:Dropdown(child, 150, spellOptions, nil, function(v)
+      if v == "__add" then row:Refresh(); S:ShowHealAssistSpells() return end   -- opens "Your spells"; the click stays
+      cur().key = v; changed()
+    end)
     row.spell:SetPoint("LEFT", row.kind, "RIGHT", 6, 0)
     row.rank = UI:Dropdown(child, 80, function() return rankOptions(cur().key) end, 1, function(v) cur().rank = v; changed() end)
     row.rank:SetPoint("LEFT", row.spell, "RIGHT", 6, 0)
@@ -4194,9 +4540,10 @@ local function buildClicks(p)
     UI:Confirm("Set Shift / Ctrl + left click to two ranks of your main heal, for picking the rank in combat?\n(Your current Shift / Ctrl + left clicks are replaced. Alt + left click stays Target.)", function() S.HealAssistLadder() end, "Set")
   end, "In combat the game won't let a click change rank by itself. This binds two ranks to Shift / Ctrl + left click (plain left click casts your top rank in combat); the rank marks show where each step starts (raid frames can show S / C / L letters - Raid tab).")
   lad:SetPoint("BOTTOMRIGHT", -140, 14)
-  local cus = UI:Button(p, "Your spells...", 120, 22, function() S:ShowHealAssistSpells() end,
-    "Add any spell (any class) to use in these click menus - by name, spell ID or dragged from your spellbook.")
+  local cus = UI:PrimaryButton(p, "+ Add a spell...", 140, 22, function() S:ShowHealAssistSpells() end,
+    { "Add any spell that isn't in the menus (any class) - by name, spell ID or dragged from your spellbook.", "It then shows in every spell menu here, with its ranks. Also at the bottom of each spell menu." })
   cus:SetPoint("BOTTOMLEFT", 14, 14)
+  p.addSpell = cus
   local def = UI:Button(p, "Default clicks", 120, 22, function()
     UI:Confirm("Put every click back to the defaults for your class?", function() CL().binds = defaultBinds(myClass()); refreshAll(); S:RefreshHealAssist() end, "Reset")
   end)
@@ -4206,7 +4553,7 @@ local function buildClicks(p)
     if mode == "cure" then
       self.hint:SetText("|cffffd100Decurse mode:|r |cffaaaaaayour class has no heals, so HealAssist frames are for removing debuffs. |cffffd100Cure / cleanse|r|cffaaaaaa casts the cure you pick on that person. The bar turns the debuff's colour and the right cure button lights up - also in combat.|r")
     elseif mode == "off" then
-      self.hint:SetText("|cffff7777HealAssist is off on this character:|r |cffaaaaaayour class has no heals or cures. Add a spell with \"Your spells...\" to use the frames anyway.|r")
+      self.hint:SetText("|cffff7777HealAssist is off on this character:|r |cffaaaaaayour class has no heals or cures. Add a spell with \"+ Add a spell...\" to use the frames anyway.|r")
     else
       self.hint:SetText(self.hintHeal)
     end
@@ -4466,7 +4813,10 @@ local function buildRanks(p)
   local hint = UI:Text(p, "|cffaaaaaaEach rank's step is where its click area on the health bar starts: a click where the green bar ends casts that area's rank. Switch ranks off below to leave them out (their area goes to the next rank down).|r", "small")
   hint:SetPoint("TOPLEFT", 14, -6); hint:SetWidth(W - 28); hint:SetJustifyH("LEFT")
   local sl = UI:Text(p, "Spell:", "small"); sl:SetPoint("TOPLEFT", 14, -52)
-  p.spell = UI:Dropdown(p, 220, spellOptions, nil, function(v) p.key = v; p:Refresh() end)
+  p.spell = UI:Dropdown(p, 220, spellOptions, nil, function(v)
+    if v == "__add" then p:Refresh(); S:ShowHealAssistSpells() return end   -- r52: the spell shown stays
+    p.key = v; p:Refresh()
+  end)
   p.spell:SetPoint("TOPLEFT", 60, -46)
   p.icon = p:CreateTexture(nil, "ARTWORK"); p.icon:SetSize(22, 22); p.icon:SetPoint("LEFT", p.spell, "RIGHT", 8, 0)
   -- the steps are set only by dragging the pins on the bar
@@ -4528,7 +4878,7 @@ local function buildRanks(p)
   p.example = UI:Text(p, "", "small"); p.example:SetPoint("TOPLEFT", 14, yb); p.example:SetWidth(W - 28); p.example:SetJustifyH("LEFT")
   function p:Refresh()
     local keys = classKeys()
-    if not self.key or SPELLS[self.key].class ~= myClass() then self.key = primaryKey() or keys[1] end
+    if not self.key or not SPELLS[self.key] or SPELLS[self.key].class ~= myClass() then self.key = primaryKey() or keys[1] end
     local key = self.key
     self.vis:Show()
     if not key then self.spell:SetValue(nil); self.spell.text:SetText("|cff777777No healing spells for your class|r"); self.example:SetText(""); self.vis:Layout(); self:RefreshChips(); return end
@@ -4563,6 +4913,14 @@ local function buildLook(p)
   end
   p.checks = {}
   p.checks.on = chk("Show the HealAssist frames", "on", nil, function(v) if v and not anchor then if combat() then S:Print("HealAssist: the frames appear after combat.") else buildFrames() end end end)
+  -- r52 (experimental): HealAssist clicks + rank areas on EllesmereUI's raid frames
+  p.eui = UI:Check(p, "Use on EllesmereUI's frames |cffff9933(test)|r", L().eui, function(v)
+    if combat() then S:Print("HealAssist: after this fight."); p.eui:SetChecked(L().eui and true or false) return end
+    S.HAX.set(v); p.eui:SetChecked(L().eui and true or false)
+  end, { "Experimental: your HealAssist clicks (spells, ranks, rank areas on the bar, rank marks, target / menu, revive) on EllesmereUI's raid and party frames.",
+    "EllesmereUI's own click-casting must be off. Untick \"Show the HealAssist frames\" to use only theirs.", "Their frames keep their own look; cure buttons, timers and the magnifier stay on HealAssist's frames.",
+    "Other raid frame addons that hand their frames to click-casters (the way Clique works) get them too." })
+  p.eui:SetPoint("TOPLEFT", 300, y + 26)
   p.layoutBtn = UI:Button(p, "Layout mode...", 150, 22, function() if not combat() and win then win:Hide() end; S.HAG.layout(true) end,
     { "Move the frames: a block for the party, or one per raid group, on a grid.", "Ctrl or Shift + click picks several blocks to drag together. The 5, 10, 20 and 40 sizes each keep their own layout.", CMD .. " layout" })
   p.layoutBtn:SetPoint("TOPLEFT", 16, y); y = y - 26
@@ -4638,6 +4996,7 @@ local function buildLook(p)
   p.tsize:SetPoint("LEFT", sz, "RIGHT", 8, 0)
   function p:Refresh()
     for k, c in pairs(self.checks) do c:SetChecked(L()[k] and true or false) end
+    self.eui:SetChecked(L().eui and true or false)
     for k, s in pairs(self.sliders) do s:SetValue(L()[k]) end
     self.orient:SetValue(L().orient); self.htext:SetValue(L().healthText)
     self.sort:SetValue(S.HAG.sortMode()); self.ooc:SetValue(L().combatVis or "off")
@@ -4680,8 +5039,12 @@ local function buildDispels(p)
   local hh = UI:Text(p, "|cffffd100Heal over time|r", "normal"); hh:SetPoint("TOPLEFT", 16, y - 4); y = y - 24
   local function hotChanged() if test.on then placeTest() end; refreshAll() end
   p.h1 = UI:Check(p, "Show heal-over-time timers on the frames", L().hots, function(v) L().hots = v; hotChanged() end,
-    "Renew, Prayer of Mending, Rejuvenation, Regrowth, Wild Growth, Riptide (every rank) and your own added spells: an icon with the time left, drawn by the game - also in combat.")
-  p.h1:SetPoint("TOPLEFT", 16, y); y = y - 28
+    "Renew, Prayer of Mending, Rejuvenation, Regrowth, Lifebloom, Wild Growth, Riptide (every rank), shields (Power Word: Shield, Earth Shield) and your own added spells: an icon with the time left, drawn by the game - also in combat.")
+  p.h1:SetPoint("TOPLEFT", 16, y)
+  p.soul = UI:Check(p, "Weakened Soul marker", L().soul, function(v) L().soul = v; hotChanged() end,
+    { "Priests: a red-ringed icon with the time left while someone has Weakened Soul (anyone's), in the other top corner - drawn by the game, also in combat.",
+      "Then use the click you set for it (for example Shift + left click = Lesser Heal Rank 1). The game won't let a click switch spells by itself in combat." })
+  p.soul:SetPoint("TOPLEFT", 340, y); y = y - 28
   local wl = UI:Text(p, "Whose:", "small"); wl:SetPoint("TOPLEFT", 16, y - 5)
   p.hwho = UI:Dropdown(p, 150, { { value = "mine", text = "Mine" }, { value = "all", text = "Everyone's" } }, L().hotWho,
     function(v) L().hotWho = v; hotChanged() end)
@@ -4707,7 +5070,7 @@ local function buildDispels(p)
     self.pos:SetValue(L().dispel); self.size:SetValue(L().dispelSize); self.idle:SetValue(L().dispelIdle)
     self.c1:SetChecked(L().dispelColor and true or false); self.c2:SetChecked(L().dispelText and true or false); self.c3:SetChecked(L().dispelMine and true or false)
     self.c4:SetChecked(L().dispelEngine and true or false); self.wash:SetValue(L().dispelWash or 0.15)
-    self.h1:SetChecked(L().hots and true or false); self.hwho:SetValue(L().hotWho or "mine"); self.hpos:SetValue(L().hotPos or "TOPLEFT")
+    self.h1:SetChecked(L().hots and true or false); self.soul:SetChecked(L().soul and true or false); self.soul:SetShown(myClass() == "PRIEST"); self.hwho:SetValue(L().hotWho or "mine"); self.hpos:SetValue(L().hotPos or "TOPLEFT")
     self.hsize:SetValue(L().hotSize or 14); self.hmax:SetValue(L().hotMax or 3)
     self.d1:SetChecked(L().debuffs and true or false); self.dsize:SetValue(L().debuffSize or 14)
     local lines = { "|cffffd100Your cures:|r" }
@@ -4804,6 +5167,7 @@ local function buildRaid(p)
     for _, o in ipairs(cureOptions()) do out[#out + 1] = { value = "cure:" .. o.value, text = o.text } end
     out[#out + 1] = { value = "target", text = "Target them" }
     out[#out + 1] = { value = "none", text = "Nothing" }
+    out[#out + 1] = { value = "__add", text = "|cff55ff55+ Add another spell...|r" }
     return out
   end
   local rankOpts = { { value = "top", text = "Top rank" }, { value = "tier3", text = "Heavy tier" },
@@ -4815,7 +5179,10 @@ local function buildRaid(p)
       R().keyList[i].key = S.Trim(txt or ""):upper(); changed()
     end)
     row.key:SetPoint("TOPLEFT", 34, y)
-    row.spell = UI:Dropdown(c, 170, spellOpts, R().keyList[i].spell, function(v) R().keyList[i].spell = v; changed() end)
+    row.spell = UI:Dropdown(c, 170, spellOpts, R().keyList[i].spell, function(v)
+      if v == "__add" then if p.Refresh then p:Refresh() end; S:ShowHealAssistSpells() return end
+      R().keyList[i].spell = v; changed()
+    end)
     row.spell:SetPoint("TOPLEFT", 92, y)
     row.rank = UI:Dropdown(c, 140, rankOpts, R().keyList[i].rank, function(v) R().keyList[i].rank = v; changed() end)
     row.rank:SetPoint("TOPLEFT", 270, y)
