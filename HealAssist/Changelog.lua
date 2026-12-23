@@ -7,7 +7,8 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next",
+  { v = "next" },
+  { v = "1.0.4",
     added = {
       "Every healing spell of your class is built in, shown only to that class: Power Word: Shield, Penance, Prayer of Mending, Lay on Hands, Holy Shock, Light's Vigil, Beacon of Light, Earth Shield, Swiftmend, Lifebloom, Nourish (talent and WoW Forever spells appear once you know them).",
       "Weakened Soul marker for priests: a red-ringed icon with the time left on anyone who has it, drawn by the game - also in combat. Power Word: Shield and Earth Shield show with the heal-over-time timers.",
