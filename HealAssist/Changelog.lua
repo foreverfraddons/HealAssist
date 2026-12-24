@@ -11,6 +11,9 @@ S.Changelog = {
     added = {
       "Out of range or out of line of sight: HealAssist's frames fade and show OOR or LOS in red in the middle, so you know which it is. Line of sight shows for a few seconds after a heal you click fails with \"not in line of sight\" (the game doesn't tell addons otherwise). Frames tab: \"Red OOR / LOS text in the middle\".",
     },
+    fixed = {
+      "Group frames after the first one stayed white with no name (and test mode broke) - fixed. A frame that can't be drawn no longer stops the others.",
+    },
   },
   { v = "1.0.4",
     added = {

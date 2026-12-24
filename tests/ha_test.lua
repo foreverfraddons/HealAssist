@@ -47,7 +47,7 @@ local function newFrame(kind, name, parent, template)
   function f:HookScript(k, fn) self.__scripts[k] = fn end
   -- r47: regions / children are tracked so the settings search can walk the window
   function f:CreateTexture() local t = newFrame("Texture"); t.__parent = self; self.__regs = self.__regs or {}; table.insert(self.__regs, t); return t end
-  function f:CreateFontString() local fs = newFrame("FontString"); fs.__parent = self; self.__regs = self.__regs or {}; table.insert(self.__regs, fs); function fs:SetText(t) self.__text = t end; function fs:GetText() return self.__text end; return fs end
+  function f:CreateFontString() local fs = newFrame("FontString"); fs.__parent = self; self.__regs = self.__regs or {}; table.insert(self.__regs, fs); function fs:SetText(t) if not self.__font and not self.__nofontok then error("FontString:SetText(): Font not set") end self.__text = t end; local sf = fs.SetFont; function fs:SetFont(...) self.__font = true; if sf then return sf(self, ...) end return true end; function fs:SetFontObject() self.__font = true end; function fs:GetText() return self.__text end; return fs end
   function f:GetRegions() return table.unpack(self.__regs or {}) end
   function f:GetChildren() return table.unpack(self.__kidlist or {}) end
   function f:GetObjectType() return self.__kind end
@@ -227,20 +227,20 @@ local function listen(m) for _, fn in ipairs(listeners[m] or {}) do fn() end end
 
 local UI = { ICON = setmetatable({}, { __index = function(_, k) return "i_" .. k end }) }
 function UI:Theme() return { gold = { 1, 0.8, 0.2 }, text = { 1, 1, 1 }, muted = { 0.5, 0.5, 0.5 } } end
-function UI:Text(parent, text) local fs = parent:CreateFontString(); fs.__text = text or ""; return fs end
+function UI:Text(parent, text) local fs = parent:CreateFontString(); fs.__font = true; fs.__text = text or ""; return fs end
 function UI:Window(name) local w = newFrame("Frame", name); w.__shown = false; return w end
-function UI:Button(parent, text, w, h, onClick) local b = newFrame("Button", nil, parent); b.click = onClick; b.label = b:CreateFontString(); b.label.__text = text or ""; return b end
+function UI:Button(parent, text, w, h, onClick) local b = newFrame("Button", nil, parent); b.click = onClick; b.label = b:CreateFontString(); b.label.__font = true; b.label.__text = text or ""; return b end
 function UI:PrimaryButton(parent, text, w, h, onClick) local b = newFrame("Button"); b.click = onClick; return b end
-function UI:Check(parent, label, checked, onChange) local c = newFrame("CheckButton", nil, parent); c.change = onChange; c.__checked = checked; c.label = c:CreateFontString(); c.label.__text = label or ""; return c end
+function UI:Check(parent, label, checked, onChange) local c = newFrame("CheckButton", nil, parent); c.change = onChange; c.__checked = checked; c.label = c:CreateFontString(); c.label.__font=true; c.label.__text = label or ""; return c end
 function UI:Slider(parent, w, label, lo, hi, step, value, onChange)
-  local s = newFrame("Slider", nil, parent); s.v = value; s.change = onChange; s.label = s:CreateFontString(); s.label.__text = label or ""
+  local s = newFrame("Slider", nil, parent); s.v = value; s.change = onChange; s.label = s:CreateFontString(); s.label.__font=true; s.label.__text = label or ""
   function s:SetValue(v) self.v = v end
   function s:GetValue() return self.v end
   return s
 end
 function UI:Edit(parent, w, h, ph, onEnter) local e = newFrame("EditBox", nil, parent); e.enter = onEnter; return e end
 function UI:Dropdown(parent, w, options, selected, onSelect)
-  local d = newFrame("Button", nil, parent); d.text = d:CreateFontString(); d.options = options; d.select = onSelect
+  local d = newFrame("Button", nil, parent); d.text = d:CreateFontString(); d.text.__font=true; d.options = options; d.select = onSelect
   function d:SetValue(v) self.value = v end
   return d
 end
@@ -256,7 +256,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 53, "revision line registered")
+check(S.rev == 54, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -1869,6 +1869,33 @@ do
   LOS.test(kb, nil)
   check(alpha == 1 and not kb.haLOS:IsShown(), "r53: test mode normal frame")
   kb.SetAlpha = nil; kb.SetAlphaFromBoolean = nil
+end
+
+-- r54: one frame that can't be drawn doesn't stop the others; the error is saved and said once
+do
+  inCombat = false
+  for i, b in ipairs(header.__kids) do b.__shown = false; b.__attr.unit = nil end
+  local us = { "party1", "party2", "party3" }
+  for i = 1, 3 do local b = header.__kids[i]; b.__shown = true; b.__attr.unit = us[i] end
+  header.__shown = true
+  local b1, b2, b3 = header.__kids[1], header.__kids[2], header.__kids[3]
+  local painted = {}
+  local realName = b2.name
+  b2.name = setmetatable({}, { __index = function() return function() error("boom-paint") end end })
+  b3.name.SetText = function(self, t) painted.b3 = t; self.__text = t end
+  local h = S.db.global.healAssist
+  h.errs = nil
+  local np = #S.printed
+  local ok = S.HealAssistTick()
+  check(ok, "r54: the tick itself carries on")
+  check(painted.b3 ~= nil, "r54: the frame after the broken one is still drawn")
+  check(h.errs and #h.errs == 1 and h.errs[1].msg:find("boom%-paint") and h.errs[1].frame == b2:GetName() and h.errs[1].unit == "party2" and h.errs[1].rev == 54, "r54: error saved with frame, unit, rev")
+  check(#S.printed == np + 1, "r54: said once")
+  S.HealAssistTick(); S.HealAssistTick()
+  check(#h.errs == 1 and h.errs[1].n == 3 and #S.printed == np + 1, "r54: the same error again: counted, not said again")
+  b2.name = realName; b3.name.SetText = nil
+  h.errs = nil
+  for i = 1, 3 do header.__kids[i].__shown = false; header.__kids[i].__attr.unit = nil end
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

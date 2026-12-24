@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 53
+local REV = 54
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -2490,6 +2490,7 @@ local function texts(b)
   if not b.haOOR then
     local function mk(t)
       local f = par:CreateFontString(nil, "OVERLAY")
+      f:SetFont(STANDARD_TEXT_FONT, 10, "OUTLINE")        -- r54: a font before any SetText ("Font not set" broke every frame after the first)
       f:SetTextColor(1, 0.15, 0.15, 1)
       f:SetPoint("CENTER", par, "CENTER", 0, -1); f:SetText(t); f:Hide()
       if f.SetIgnoreParentAlpha then f:SetIgnoreParentAlpha(true) end
@@ -2497,7 +2498,9 @@ local function texts(b)
     end
     b.haOOR, b.haLOS = mk("OOR"), mk("LOS")
   end
-  local size = max(8, min(12, floor((b:GetHeight() or 36) * 0.33)))
+  local hh = b:GetHeight()
+  if type(hh) ~= "number" or isSecret(hh) then hh = 36 end
+  local size = max(8, min(12, floor(hh * 0.33)))
   if b.haLosSize ~= size then
     b.haLosSize = size
     b.haOOR:SetFont(STANDARD_TEXT_FONT, size, "OUTLINE"); b.haLOS:SetFont(STANDARD_TEXT_FONT, size, "OUTLINE")
@@ -3624,6 +3627,27 @@ end
 local ticker
 local tickN = 0
 local testTickRef
+-- r54: one frame that can't be drawn must not stop the others (white, empty frames in a 5-player dungeon,
+-- 2026-12-24): each frame on its own; the first time an error is seen it's saved (healAssist.errs) and said once
+S.HATickOne = function(b, clicks)
+  if clicks then updateClicks(b) end
+  paint(b)
+end
+S.HANoteErr = function(b, err)
+  if isSecret(err) then err = "(hidden error text)" end
+  err = tostring(err)
+  local h = store()
+  h.errs = type(h.errs) == "table" and h.errs or {}
+  for _, e in ipairs(h.errs) do
+    if e.msg == err then e.n = (e.n or 1) + 1; e.last = date and date("%Y-%m-%d %H:%M:%S") or nil; return end
+  end
+  local u = b and b.GetAttribute and b:GetAttribute("unit")
+  table.insert(h.errs, 1, { msg = err, n = 1, rev = REV, frame = b and b.GetName and b:GetName() or "?", unit = (type(u) == "string" and not isSecret(u)) and u or "?",
+    combat = combat() and true or false, at = date and date("%Y-%m-%d %H:%M:%S") or nil })
+  while #h.errs > 10 do table.remove(h.errs) end
+  S:Print("HealAssist: a frame couldn't be drawn (" .. err .. "). The others carry on - please tell Claude (it's saved at your next /reload).")
+  if S.report then S.report(err) end
+end
 local function tick()
   if testTickRef then testTickRef() end
   if S.HealAssistReachTick then pcall(S.HealAssistReachTick) end      -- display only: never stops the paint
@@ -3633,16 +3657,17 @@ local function tick()
   tickN = tickN + 1
   mapUnits()
   local clicks = not fight and (tickN % 2 == 1)    -- clicks every 0.3 s, the look every 0.15 s
+  local one, note = S.HATickOne, S.HANoteErr
   for _, b in ipairs(kids) do                       -- (a plain loop: no new function every tick)
     if b:IsVisible() then
-      if clicks then updateClicks(b) end
-      paint(b)
+      local ok, err = pcall(one, b, clicks)
+      if not ok then pcall(note, b, err) end
     end
   end
   local m = RAID.mag
   if m and m:IsShown() then
-    if clicks then updateClicks(m) end
-    paint(m)
+    local ok, err = pcall(one, m, clicks)
+    if not ok then pcall(note, m, err) end
   end
 end
 
