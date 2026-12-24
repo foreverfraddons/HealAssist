@@ -7,7 +7,11 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next" },
+  { v = "next",
+    added = {
+      "Out of range or out of line of sight: HealAssist's frames fade and show OOR or LOS in red in the middle, so you know which it is. Line of sight shows for a few seconds after a heal you click fails with \"not in line of sight\" (the game doesn't tell addons otherwise). Frames tab: \"Red OOR / LOS text in the middle\".",
+    },
+  },
   { v = "1.0.4",
     added = {
       "Every healing spell of your class is built in, shown only to that class: Power Word: Shield, Penance, Prayer of Mending, Lay on Hands, Holy Shock, Light's Vigil, Beacon of Light, Earth Shield, Swiftmend, Lifebloom, Nourish (talent and WoW Forever spells appear once you know them).",

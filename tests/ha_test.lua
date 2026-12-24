@@ -256,7 +256,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 52, "revision line registered")
+check(S.rev == 53, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -1754,6 +1754,121 @@ do
     check(false, "r52: Ranks tab pane reachable for the test")
   end
   S.ShowHealAssistSpells = old
+end
+
+-- r53: out of range / line of sight: fade + red OOR / LOS text in the middle
+do
+  local LK = S.db.global.healAssist.look
+  local LOS = S.HALOS
+  inCombat = false; secretMode = false
+  local kb = kid("party1")
+  local alpha
+  function kb:SetAlpha(a) alpha = a end
+  LK.rangeFade, LK.rangeText, LK.rangeAlpha = true, true, 0.4
+  LOS.paint(kb, "party1", true, true, false, false)
+  check(alpha == 1 and not kb.haOOR:IsShown() and not kb.haLOS:IsShown(), "r53: in range and sight: full, no text")
+  LOS.paint(kb, "party1", false, true, false, false)
+  check(alpha == 0.4 and kb.haOOR:IsShown() and kb.haOOR:GetText() == "OOR" and not kb.haLOS:IsShown(), "r53: out of range: faded, red OOR")
+  LOS.paint(kb, "party1", false, false, false, false)
+  check(alpha == 1 and not kb.haOOR:IsShown(), "r53: the game couldn't check: counted as in range")
+  -- line of sight from a failed click
+  LOS.click = nil
+  kb.__scripts.PreClick(kb, "LeftButton")
+  check(LOS.click and LOS.click.u == "party1", "r53: the click remembers who - before the cast (PreClick)")
+  fire("UI_ERROR_MESSAGE", 50, "Some other error")
+  check(not LOS.has("party1"), "r53: other errors don't count")
+  fire("UI_ERROR_MESSAGE", 50, SPELL_FAILED_LINE_OF_SIGHT or "Target not in line of sight")
+  check(LOS.has("party1"), "r53: 'not in line of sight' marks them")
+  LOS.paint(kb, "party1", true, true, false, false)
+  check(alpha == 0.4 and kb.haLOS:IsShown() and kb.haLOS:GetText() == "LOS" and not kb.haOOR:IsShown(), "r53: line of sight: faded, red LOS")
+  LOS.paint(kb, "party1", false, true, false, false)
+  check(kb.haOOR:IsShown() and not kb.haLOS:IsShown(), "r53: out of range says it first")
+  LOS.paint(kb, "party1", true, true, false, true)
+  check(not kb.haLOS:IsShown() and not kb.haOOR:IsShown(), "r53: dead / offline: no text")
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast-1", 939)
+  check(LOS.has("party1"), "r53: another spell going off right after the failed click doesn't clear it")
+  kb.__scripts.PreClick(kb, "LeftButton")
+  fire("UNIT_SPELLCAST_START", "player", "cast-2", 939)
+  check(not LOS.has("party1"), "r53: the next click's heal starting clears it (in sight now)")
+  kb.__scripts.PreClick(kb, "LeftButton")
+  fire("UI_ERROR_MESSAGE", 50, SPELL_FAILED_LINE_OF_SIGHT or "Target not in line of sight")
+  check(LOS.has("party1"), "r53: marked again")
+  LOS.till.party1 = GetTime() - 1
+  check(not LOS.has("party1"), "r53: wears off after a few seconds")
+  LOS.click.t = GetTime() - 5
+  fire("UI_ERROR_MESSAGE", 50, SPELL_FAILED_LINE_OF_SIGHT or "Target not in line of sight")
+  check(not LOS.has("party1"), "r53: an error long after the click isn't ours")
+  -- a rank area's click counts as its frame
+  local z = kb.haZones and kb.haZones[1]
+  if z then
+    LOS.click = nil
+    z.__scripts.PreClick(z, "LeftButton")
+    check(LOS.click and LOS.click.u == "party1", "r53: a rank area's click counts as its frame")
+  end
+  -- a menu click isn't a cast: not noted (in the game it's a "/click" macro to the hidden menu button)
+  local mtyp, mtext = S.HealAssistUngate(kb, "togglemenu", "", 2)
+  check(mtyp == "macro" and mtext, "r53: the menu click really is a macro")
+  SecureButton_GetModifiedAttribute = function(f, a, btn)
+    if btn == "RightButton" then return a == "type" and mtyp or mtext end
+    return a == "type" and "spell" or nil
+  end
+  LOS.click = nil
+  kb.__scripts.PreClick(kb, "RightButton")
+  check(LOS.click == nil, "r53: a menu click isn't noted")
+  kb.__scripts.PreClick(kb, "LeftButton")
+  check(LOS.click and LOS.click.u == "party1", "r53: a spell click is")
+  SecureButton_GetModifiedAttribute = nil
+  -- the cure text shares the middle: hidden while a word shows
+  local dta
+  function kb.dispelText:SetAlpha(a) dta = a end
+  LOS.till.party1 = GetTime() + 4
+  LOS.paint(kb, "party1", true, true, false, false)
+  check(dta == 0, "r53: cure text out of the way of LOS")
+  LOS.till.party1 = nil
+  LOS.paint(kb, "party1", true, true, false, false)
+  check(dta == 1, "r53: cure text back")
+  -- words keep the block's strength, not the frame's range fade
+  local oa
+  function kb.haOOR:SetAlpha(a) oa = a end
+  LOS.paint(kb, "party1", false, true, false, false)
+  check(oa == 1, "r53: OOR at full strength on the faded frame: " .. tostring(oa))
+  kb.haOOR.SetAlpha = nil; kb.dispelText.SetAlpha = nil
+  LOS.till.party3 = GetTime() + 4
+  fire("GROUP_ROSTER_UPDATE")
+  check(not LOS.has("party3"), "r53: roster change clears the marks (people move between frames)")
+  -- hidden range answer: the game sets the strength itself
+  local fromBool, txtBool
+  function kb:SetAlphaFromBoolean(v, a, b) fromBool = { v, a, b } end
+  function kb.haOOR:SetAlphaFromBoolean(v, a, b) txtBool = { v, a, b } end
+  LOS.paint(kb, "party1", SECRET, SECRET, true, false)
+  check(fromBool and fromBool[1] == SECRET and fromBool[2] == 1 and fromBool[3] == 0.4, "r53: hidden range: frame fade by the game")
+  check(kb.haOOR:IsShown() and txtBool and txtBool[2] == 0 and txtBool[3] == 1, "r53: hidden range: OOR text strength by the game (shown only when out)")
+  local losBool
+  function kb.haLOS:SetAlphaFromBoolean(v, a, b) losBool = { v, a, b } end
+  LOS.till.party1 = GetTime() + 4
+  LOS.paint(kb, "party1", SECRET, SECRET, true, false)
+  check(alpha == 0.4 and kb.haLOS:IsShown() and losBool and losBool[2] == 1 and losBool[3] == 0, "r53: hidden range + line of sight: faded, LOS only while in range")
+  LOS.till.party1 = nil
+  fromBool = nil
+  LOS.paint(kb, "party1", SECRET, false, true, false)
+  check(fromBool == nil and alpha == 1 and not kb.haOOR:IsShown(), "r53: hidden answer but 'couldn't check': counted in range")
+  kb.haOOR.SetAlphaFromBoolean = nil; kb.haLOS.SetAlphaFromBoolean = nil
+  -- settings
+  LK.rangeText = false
+  LOS.paint(kb, "party1", false, true, false, false)
+  check(alpha == 0.4 and not kb.haOOR:IsShown(), "r53: text off: still fades")
+  LK.rangeText = true; LK.rangeFade = false
+  LOS.paint(kb, "party1", false, true, false, false)
+  check(alpha == 1 and not kb.haOOR:IsShown(), "r53: fading off: no fade, no text")
+  LK.rangeFade = true
+  LOS.paint(kb, "player", nil, nil, false, false)
+  check(alpha == 1 and not kb.haOOR:IsShown(), "r53: never on yourself")
+  -- test mode shows one of each
+  LOS.test(kb, "los")
+  check(alpha == 0.4 and kb.haLOS:IsShown() and not kb.haOOR:IsShown(), "r53: test mode LOS example")
+  LOS.test(kb, nil)
+  check(alpha == 1 and not kb.haLOS:IsShown(), "r53: test mode normal frame")
+  kb.SetAlpha = nil; kb.SetAlphaFromBoolean = nil
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

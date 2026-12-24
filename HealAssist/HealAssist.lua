@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 52
+local REV = 53
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -251,7 +251,7 @@ local function bindShort(mod, btn) return MODLABEL[mod] .. BTNSHORT[btn] end
 local LOOK = {
   on = true, solo = true, w = 92, h = 40, perCol = 5, spacing = 4, scale = 1, orient = "cols",
   locked = true, marks = true, markNums = false, badge = false, combatBadge = false,
-  rangeFade = true, rangeAlpha = 0.4, classColor = true, castBy = "id", at = nil, healthText = "percent", selfTest = false, zones = true,
+  rangeFade = true, rangeAlpha = 0.4, rangeText = true, classColor = true, castBy = "id", at = nil, healthText = "percent", selfTest = false, zones = true,
   dispel = "right", dispelSize = 16, dispelColor = true, dispelText = true, dispelMine = true, dispelIdle = 0.3, dispelEngine = true, dispelWash = 0.15, rankRange = 50, hots = true, hotWho = "mine", hotSize = 14, hotMax = 3, hotPos = "TOPLEFT", roles = true, roleSize = 16, debuffs = true, debuffSize = 14, debuffMax = 3, deadRes = true,
   reach = true, reachCH = 12.5, reachWG = 15,
   soul = true, eui = false,
@@ -719,6 +719,7 @@ local function styleKid(b)
   b:HookScript("OnEnter", function(self) S.HealAssistTooltip(self) end)
   b:HookScript("OnLeave", function(self) GameTooltip:Hide(); if S.HealAssistReachLeave then S.HealAssistReachLeave(self) end end)
   b:HookScript("PostClick", function(self, button) if S.HealAssistNoteClick then S.HealAssistNoteClick(self, button) end end)
+  b:HookScript("PreClick", function(self, button) if S.HALOS then pcall(S.HALOS.clicked, self, button) end end)   -- r53: before the cast
 end
 
 -- rank marks on the health bar: a thin line where each rank's step starts
@@ -1367,6 +1368,7 @@ local function makeZone(b, i)
   z:HookScript("OnEnter", zoneTooltip)
   z:HookScript("OnLeave", function(self) GameTooltip:Hide(); if S.HealAssistReachLeave then S.HealAssistReachLeave(self.haParent) end end)
   z:HookScript("PostClick", function(self, button) if S.HealAssistNoteClick then S.HealAssistNoteClick(self, button) end end)
+  z:HookScript("PreClick", function(self, button) if S.HALOS then pcall(S.HALOS.clicked, self, button) end end)   -- r53: before the cast
   b.haZones[i] = z
   RAID.wrap(z)
   return z
@@ -2471,6 +2473,146 @@ local function paintDispel(b, u, fake)
   end
 end
 
+---------------------------------------------------------------------------
+-- r53: out of range / out of line of sight (user: "Make player boxes fade when out of range or not in line of
+-- sight and display OOR or LOS in red text in the center to clarify which is the case").
+-- Range: the game's UnitInRange (may come back hidden: then the game itself sets the fade / text strength).
+-- Line of sight: no game function tells it, so - like other healing frames - a heal you click that fails with
+-- "Target not in line of sight" marks that person for a few seconds (a heal that lands clears it).
+---------------------------------------------------------------------------
+do
+local LOS = { till = {}, SECS = 4 }
+S.HALOS = LOS
+-- the words keep full strength on a faded frame (they say why it's faded) - only the out-of-combat fade
+-- of the whole block applies; size follows the frame's height so small raid frames keep their name readable
+local function texts(b)
+  local par = b.over or b
+  if not b.haOOR then
+    local function mk(t)
+      local f = par:CreateFontString(nil, "OVERLAY")
+      f:SetTextColor(1, 0.15, 0.15, 1)
+      f:SetPoint("CENTER", par, "CENTER", 0, -1); f:SetText(t); f:Hide()
+      if f.SetIgnoreParentAlpha then f:SetIgnoreParentAlpha(true) end
+      return f
+    end
+    b.haOOR, b.haLOS = mk("OOR"), mk("LOS")
+  end
+  local size = max(8, min(12, floor((b:GetHeight() or 36) * 0.33)))
+  if b.haLosSize ~= size then
+    b.haLosSize = size
+    b.haOOR:SetFont(STANDARD_TEXT_FONT, size, "OUTLINE"); b.haLOS:SetFont(STANDARD_TEXT_FONT, size, "OUTLINE")
+  end
+  return b.haOOR, b.haLOS
+end
+LOS.texts = texts
+-- the strength the words should have: the block's own (out-of-combat fade), not the frame's range fade
+local function blockAlpha(b)
+  local pa = b.GetParent and b:GetParent()
+  local a = pa and pa.GetEffectiveAlpha and pa:GetEffectiveAlpha()
+  if type(a) ~= "number" or isSecret(a) then return 1 end
+  return a
+end
+function LOS.has(u)
+  local t = u and LOS.till[u]
+  if not t then return false end
+  if GetTime() < t then return true end
+  LOS.till[u] = nil
+  return false
+end
+-- the frame being clicked (a rank area counts as its frame), noted before the cast (PreClick) for the error
+-- that may follow; only clicks that cast or target (a keybind heal on your target counts then)
+local DOES = { spell = true, macro = true, target = true }
+function LOS.clicked(b, button)
+  local f = b and (b.haParent or b)
+  local u = f and f.GetAttribute and f:GetAttribute("unit")
+  if type(u) ~= "string" or isSecret(u) then return end
+  if button and SecureButton_GetModifiedAttribute then
+    local ok, typ = pcall(SecureButton_GetModifiedAttribute, b, "type", button)
+    if ok and type(typ) == "string" and not isSecret(typ) and not DOES[typ] then return end
+    if ok and typ == "macro" then
+      -- the right-click menu goes through a hidden "/click" button (12.0.7 click gate): still a menu, not a cast
+      local okm, mt = pcall(SecureButton_GetModifiedAttribute, b, "macrotext", button)
+      local mp = f.haProxy and f.haProxy.togglemenu
+      if okm and mp and mt == mp.haMacro then return end
+    end
+  end
+  LOS.click = { u = u, t = GetTime() }
+end
+local MSGS = {}
+local function isLOS(msg)
+  if isSecret(msg) or type(msg) ~= "string" then return false end
+  if not MSGS[1] then
+    for _, k in ipairs({ "SPELL_FAILED_LINE_OF_SIGHT", "ERR_OUT_OF_LINE_OF_SIGHT", "ERR_SPELL_FAILED_LINE_OF_SIGHT" }) do
+      local v = rawget(_G, k); if type(v) == "string" then MSGS[#MSGS + 1] = v end
+    end
+    MSGS[#MSGS + 1] = "Target not in line of sight"
+  end
+  for _, m in ipairs(MSGS) do if msg == m then return true end end
+  return false
+end
+LOS.isLOS = isLOS
+function LOS.error(msg)
+  local c = LOS.click
+  if isSecret(msg) then LOS.lastErr = "hidden" end
+  if not c or GetTime() - c.t > 1.5 then return end
+  if isLOS(msg) then LOS.till[c.u] = GetTime() + LOS.SECS; c.hit = true end
+end
+-- your cast started / went off right after a click that didn't fail: that person is in sight after all
+-- (a click that just failed for sight can't be the cast that worked - that's another spell)
+function LOS.cast(unit)
+  local c = LOS.click
+  if unit == "player" and c and not c.hit and GetTime() - c.t <= 1.5 then LOS.till[c.u] = nil end
+end
+function LOS.roster() wipe(LOS.till) end   -- unit tokens move to other people
+-- fade + red text on one of our frames. inR / checked: UnitInRange's answers (may be hidden values)
+function LOS.paint(b, u, inR, checked, hidden, off, l)
+  l = l or L()
+  local oor, los = texts(b)
+  local dt = b.dispelText
+  if hidden and not isSecret(checked) and checked == false then hidden, inR = false, true end   -- the game couldn't check: in range
+  local pa = blockAlpha(b)
+  local me = same(u, "player")
+  local blocked = (not me) and (not off) and LOS.has(u)
+  local fadeOn = l.rangeFade and not me
+  local txtOn = l.rangeText ~= false and l.rangeFade and not me and not off
+  if hidden then
+    -- the game knows, we can't read it: let it set the strength itself
+    if fadeOn then
+      if blocked then b:SetAlpha(l.rangeAlpha)
+      elseif b.SetAlphaFromBoolean then pcall(b.SetAlphaFromBoolean, b, inR, 1, l.rangeAlpha) else b:SetAlpha(1) end
+    else b:SetAlpha(1) end
+    if txtOn and oor.SetAlphaFromBoolean and los.SetAlphaFromBoolean then
+      oor:Show(); pcall(oor.SetAlphaFromBoolean, oor, inR, 0, pa)                -- "OOR" only when out of range
+      if blocked then los:Show(); pcall(los.SetAlphaFromBoolean, los, inR, pa, 0) else los:Hide() end
+      -- the cure text shares the middle: only while neither word shows
+      if dt then if blocked then dt:SetAlpha(0) elseif dt.SetAlphaFromBoolean then pcall(dt.SetAlphaFromBoolean, dt, inR, 1, 0) end end
+    else
+      oor:Hide(); los:SetShown(txtOn and blocked); los:SetAlpha(pa)
+      if dt then dt:SetAlpha((txtOn and blocked) and 0 or 1) end
+    end
+    return
+  end
+  local out = (checked and not inR) and true or false       -- the game couldn't check: count it as in range
+  if fadeOn then b:SetAlpha((out or blocked) and l.rangeAlpha or 1) else b:SetAlpha(1) end
+  oor:SetAlpha(pa); los:SetAlpha(pa)
+  local showO, showL = txtOn and out, txtOn and blocked and not out   -- out of range says it first
+  oor:SetShown(showO); los:SetShown(showL)
+  if dt then dt:SetAlpha((showO or showL) and 0 or 1) end   -- the cure text shares the middle
+end
+-- test mode: one frame shows each
+function LOS.test(b, kind)
+  local l = L()
+  local oor, los = texts(b)
+  local pa = blockAlpha(b)
+  oor:SetAlpha(pa); los:SetAlpha(pa)
+  local on = l.rangeFade and kind ~= nil
+  if b.dispelText then b.dispelText:SetAlpha((on and l.rangeText ~= false) and 0 or 1) end
+  b:SetAlpha(on and l.rangeAlpha or 1)
+  oor:SetShown(on and l.rangeText ~= false and kind == "oor")
+  los:SetShown(on and l.rangeText ~= false and kind == "los")
+end
+end
+
 local paintBadges
 local function paint(b)
   local u = b:GetAttribute("unit")
@@ -2491,13 +2633,12 @@ local function paint(b)
   b.status:SetText(st or "")
   b.tgt:SetShown(same(u, "target"))
   pcall(paintDispel, b, u)
-  -- range
-  if l.rangeFade and not same(u, "player") then
-    local inR, checked = try(UnitInRange, u)
-    if sec(inR, checked) then
-      if b.SetAlphaFromBoolean then pcall(b.SetAlphaFromBoolean, b, inR, 1, l.rangeAlpha) end
-    elseif checked then b:SetAlpha(inR and 1 or l.rangeAlpha) else b:SetAlpha(1) end
-  else b:SetAlpha(1) end
+  -- range + line of sight (r53: also the red OOR / LOS text)
+  do
+    local inR, checked
+    if not same(u, "player") then inR, checked = try(UnitInRange, u) end
+    S.HALOS.paint(b, u, inR, checked, sec(inR, checked), st ~= nil, l)
+  end
   -- rank marks + badges (raid frames: no marks; letter badges if picked)
   local key = primaryKey()
   layoutMarks(b, (not raidOn) and key or nil)
@@ -3589,7 +3730,8 @@ local function paintTest(b, i)
   b.status:SetText("")
   b.tgt:SetShown(i == 1)
   pcall(paintDispel, b, nil, d)
-  b:SetAlpha((l.rangeFade and i == test.size and test.size > 3) and l.rangeAlpha or 1)   -- the last one shows the out-of-range fade
+  -- the last one shows out of range, the one before it out of line of sight (r53)
+  S.HALOS.test(b, (i == test.size and test.size > 3) and "oor" or (i == test.size - 1 and test.size > 4) and "los" or nil)
   healthText(b, nil, d.hp, d.max, false)
   local raidT = RAID.on(test.size >= 10)
   layoutMarks(b, (not raidT) and primaryKey() or nil)
@@ -4135,8 +4277,15 @@ local function onCast(_, unit, a2, a3, a4)
 end
 S:On("UNIT_SPELLCAST_SENT", onCast)
 -- out of range / out of mana etc. still means the click tried to cast
-S:On("UI_ERROR_MESSAGE", function() if hc.pending then hc.pending = nil end end)
-S:On("UNIT_SPELLCAST_SUCCEEDED", onCast)
+S:On("UI_ERROR_MESSAGE", function(_, errType, msg)
+  if hc.pending then hc.pending = nil end
+  pcall(S.HALOS.error, msg)                        -- r53: line of sight
+end)
+S:On("UNIT_SPELLCAST_SUCCEEDED", function(e, unit, ...)
+  pcall(S.HALOS.cast, unit)
+  return onCast(e, unit, ...)
+end)
+S:On("UNIT_SPELLCAST_START", function(_, unit) pcall(S.HALOS.cast, unit) end)   -- r53: a heal with a cast time started = in sight
 function S.HealAssistLastCast() return lastCast end
 
 ---------------------------------------------------------------------------
@@ -4203,6 +4352,7 @@ for _, ev in ipairs({ "PLAYER_ROLES_ASSIGNED", "PARTY_LEADER_CHANGED", "PLAYER_E
 end
 S:On("GROUP_ROSTER_UPDATE", function()
   RAID.roleReset()                                -- who is in which frame / which role may have changed
+  S.HALOS.roster()                                -- r53: line-of-sight marks go by unit, which may be someone else now
   if not header then return end
   RAID.check()                                    -- joined / left a raid: raid layout (after combat if needed)
   S.HAG.roster()                                  -- r51: grew past 10 / 20, joined or left: that size's layout
@@ -4947,7 +5097,11 @@ local function buildLook(p)
     if k == "WG" then L().reachWG = v else L().reachCH = v end
   end, function(v) return string.format("%.1f", v) end)
   p.reachYd:SetPoint("TOPLEFT", 300, y + 24)
-  p.checks.rangeFade = chk("Fade people out of range", "rangeFade")
+  p.checks.rangeFade = chk("Fade people out of range or line of sight", "rangeFade", { "Faded with the strength set by \"Out of range / line of sight opacity\" below. HealAssist's own frames only.",
+    "Line of sight: the game doesn't tell addons, so a heal you click that fails with \"not in line of sight\" at once marks that person for a few seconds." })
+  p.checks.rangeText = UI:Check(p, "Red OOR / LOS text in the middle", L().rangeText ~= false, function(v) L().rangeText = v end,
+    "OOR = out of range, LOS = out of line of sight - on a faded frame, so you know which it is.")
+  p.checks.rangeText:SetPoint("TOPLEFT", 300, y + 26)
   y = y - 6
   local function sld(label, key, lo, hi, step, fmt)
     local s = UI:Slider(p, W - 40, label, lo, hi, step, L()[key], function(v) L()[key] = v; applyLayout() end, fmt)
@@ -4957,7 +5111,7 @@ local function buildLook(p)
   p.sliders = {
     w = sld("Width", "w", 50, 200, 1), h = sld("Height", "h", 20, 80, 1), perCol = sld("People per column / row", "perCol", 1, 10, 1),
     spacing = sld("Spacing", "spacing", 0, 20, 1), scale = sld("Scale", "scale", 0.5, 2, 0.05, function(v) return string.format("%.2f", v) end),
-    rangeAlpha = sld("Out of range opacity", "rangeAlpha", 0.1, 1, 0.05, function(v) return floor(v * 100 + 0.5) .. "%" end),
+    rangeAlpha = sld("Out of range / line of sight opacity", "rangeAlpha", 0.1, 1, 0.05, function(v) return floor(v * 100 + 0.5) .. "%" end),
   }
   -- role icon size: the heal-over-time row in the top left moves with it, so its frames are refreshed too
   p.sliders.roleSize = UI:Slider(p, W - 40, "Role icon size", 8, 28, 1, L().roleSize, function(v) L().roleSize = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
