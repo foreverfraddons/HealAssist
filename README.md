@@ -1,5 +1,7 @@
 # HealAssist
 
+> **All rights reserved.** You may install HealAssist and use it for your own play. Copying, changing or reusing its code, designs, artwork or texts, or uploading it anywhere else, is not allowed without written permission. See [LICENSE](LICENSE).
+
 HealBot-style healing frames for **World of Warcraft: Forever**, with click casting and **rank click areas**: the health bar is cut into one area per rank, and clicking where the green bar ends casts that area's rank - also in combat.
 
 HealAssist is also built into [Command Center](https://github.com/foreverfraddons/CommandCenter) as a tool. This repo is the standalone addon. Both run the **same `HealAssist.lua`**.

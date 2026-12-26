@@ -3,6 +3,7 @@
 ## Notes: HealBot-style healing frames for WoW Forever: click casting, rank click areas on the health bar, settings search, cure buttons and debuff colours that work in combat. Also built into Command Center.
 ## Author: Fatedfr
 ## Version: 1.0.4
+## X-License: All Rights Reserved
 ## SavedVariables: HealAssistDB
 ## OptionalDeps: CommandCenter
 ## IconTexture: Interface\AddOns\HealAssist\icon.tga

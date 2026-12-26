@@ -12,5 +12,6 @@ ignore:
   - tests
   - tools
   - README.md
+  - LICENSE
   - CHANGELOG.md
   - .github
