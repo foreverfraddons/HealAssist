@@ -7,7 +7,8 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next",
+  { v = "next" },
+  { v = "1.1.1",
     fixed = {
       "No more lag when a druid changes form: HealAssist only redoes its frames when your spells really changed, and the round corners only when a frame's size changed.",
     },
