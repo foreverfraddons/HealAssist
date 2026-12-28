@@ -22,15 +22,17 @@ HealBot-style healing frames for **World of Warcraft: Forever**, with click cast
 - **Test mode:** a made-up group with changing health shows every setting live.
 
 ## Use
-- `/healassist` (or `/hassist`) opens the settings, as does left-clicking the minimap button.
-- `/healassist preview` turns on test mode; right-clicking the minimap button does the same.
+- `/healassist` (or `/hassist`) opens the settings, as does left-clicking the minimap button or HealAssist in the game's addons menu by the minimap.
+- `/healassist preview` turns on test mode; right-clicking the minimap button (or the addons-menu entry) does the same.
 - Other commands:
+  - `/healassist layout` opens layout mode: move the party and raid group blocks on a grid.
   - `/healassist test` toggles a frame for yourself, marked TEST.
   - `/healassist ladder` sets up the rank ladder.
   - `/healassist spells` adds your own spells.
   - `/healassist check` lists the ranks you know.
+  - `/healassist hots` checks the heal-over-time timers and the role on your target.
+  - `/healassist tanks` shows who counts as a tank in your group, and why.
   - `/healassist minimap` shows or hides the minimap button.
-  - `/healassist theme horde|classic|fel` sets the window colours.
   - `/healassist news` shows What's new; `/healassist newsoff` stops it opening by itself after updates.
 - **Edit the look** (`/healassist edit`): click any part of the frames in a big preview and move, size, fade, hide or colour it, or show it only in or out of a fight.
 - **Round corners** for the frames, bars and icons (0-12); when CollectiveUI sets one roundness for all its addons, that one is used.
@@ -68,10 +70,13 @@ HealAssist/            the addon folder
   Host.lua             what Command Center normally provides: events, messages, saved
                        settings, chat, slash command, minimap button
   UI.lua               copy of Command Center's UI kit (generated - tools/sync_ui.py)
+  Look.lua             Questicus' drawing kit (a copy of Toque's Look.lua): every window, menu and box
   Changelog.lua        patch notes (newest first, "next" on top) - shown in game and on CurseForge
   News.lua             What's new window + new-version notice (standalone only)
   HealAssist.lua       the module itself - the same file as CommandCenter/HealAssist.lua
   Media/UI/*.tga       the art the UI kit and HealAssist use
+  Media/Look/*.tga     Look.lua's corners, glow and close buttons
+  Media/Round/*.tga    round-corner masks (corner roundness 1-12)
   icon.tga
 tests/
   ha_test.lua          the module as inside Command Center (texlua / lua5.3)
@@ -95,6 +100,6 @@ HA_REFUSE=1 lua5.3 tests/ha_test.lua HealAssist/HealAssist.lua
 lua5.3 tests/standalone_test.lua HealAssist
 lua5.3 tests/mode_test.lua HealAssist/HealAssist.lua
 ```
-GitHub Actions runs these on every push (`.github/workflows/checks.yml`), together with a Lua 5.1 syntax check and the patch notes check.
+GitHub Actions runs these on every push (`.github/workflows/checks.yml`) under Lua 5.3 and again under Lua 5.1 (the game's Lua), together with a Lua 5.1 syntax check and the patch notes check.
 
 Author: Fatedfr.

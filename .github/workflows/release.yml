@@ -69,12 +69,26 @@ jobs:
           HA_REFUSE=1 lua5.3 tests/ha_test.lua HealAssist/HealAssist.lua > /tmp/t2.log || { tail -20 /tmp/t2.log; bad=1; }
           lua5.3 tests/standalone_test.lua HealAssist > /tmp/t3.log || { tail -20 /tmp/t3.log; bad=1; }
           lua5.3 tests/mode_test.lua HealAssist/HealAssist.lua > /tmp/t4.log || { tail -20 /tmp/t4.log; bad=1; }
+          # the same behaviour tests under Lua 5.1, the game's Lua
+          lua5.1 tests/ha_test.lua HealAssist/HealAssist.lua > /tmp/t5.log || { tail -20 /tmp/t5.log; bad=1; }
+          HA_REFUSE=1 lua5.1 tests/ha_test.lua HealAssist/HealAssist.lua > /tmp/t6.log || { tail -20 /tmp/t6.log; bad=1; }
+          lua5.1 tests/standalone_test.lua HealAssist > /tmp/t7.log || { tail -20 /tmp/t7.log; bad=1; }
+          lua5.1 tests/mode_test.lua HealAssist/HealAssist.lua > /tmp/t8.log || { tail -20 /tmp/t8.log; bad=1; }
           exit $bad
 
       - name: Bump version and tag
         if: steps.check.outputs.go == 'true'
         id: ver
         run: |
+          git config user.name "healassist bot"
+          git config user.email "actions@users.noreply.github.com"
+          # a push that landed while this run was going: build on it, or the push below is refused
+          BEFORE=$(git rev-parse HEAD)
+          git pull --rebase --quiet origin "$(git rev-parse --abbrev-ref HEAD)"
+          if [ "$(git rev-parse HEAD)" != "$BEFORE" ]; then
+            echo "New commits came in during this run: they aren't tested here - stopping (the next run releases them)."
+            exit 1
+          fi
           CUR=$(grep -m1 '^## Version:' HealAssist/HealAssist.toc | sed 's/## Version: *//; s/\r//')
           if git rev-parse -q --verify "refs/tags/v$CUR" > /dev/null || git rev-parse -q --verify "refs/tags/v$CUR-beta" > /dev/null \
              || git rev-parse -q --verify "refs/tags/v$CUR-alpha" > /dev/null; then
@@ -84,13 +98,12 @@ jobs:
           fi
           sed -i "s/^## Version:.*/## Version: $NEW/" HealAssist/HealAssist.toc
           python3 tools/changelog.py stamp "$NEW"
-          git config user.name "healassist bot"
-          git config user.email "actions@users.noreply.github.com"
           git commit -am "Release v$NEW" || true
           TAG="v$NEW"
           case "$RELEASE_TYPE" in beta|alpha) TAG="v$NEW-$RELEASE_TYPE" ;; esac
           git tag "$TAG"
-          git push origin HEAD "$TAG"
+          # all or nothing: a tag pushed without its commit blocked every later release
+          git push --atomic origin HEAD "$TAG"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$NEW" >> "$GITHUB_OUTPUT"
           echo "Release $TAG ($RELEASE_TYPE)"

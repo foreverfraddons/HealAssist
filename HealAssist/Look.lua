@@ -759,7 +759,11 @@ function LK.Menu(anchor, items, minW)
     end)
   end
   -- (in a fight the keys can't be passed on: no keyboard then, or the menu would eat movement)
-  menu:EnableKeyboard(not (InCombatLockdown and InCombatLockdown()))
+  local fight = InCombatLockdown and InCombatLockdown()
+  menu:EnableKeyboard(not fight)
+  -- r66 (HealAssist): keys pass on from the start (only Escape is kept, in OnKeyDown): a menu still open when a
+  -- fight starts can't be switched over any more and ate the movement keys
+  if not fight and menu.SetPropagateKeyboardInput then menu:SetPropagateKeyboardInput(true) end
   for _, r in ipairs(menu.rows) do r:Hide() end
   local w = max(minW or 0, 140)
   local y = -4
@@ -804,7 +808,9 @@ function LK.Menu(anchor, items, minW)
       if it.func then it.func() end
     end)
     r:Show()
-    local tw = r.t:GetStringWidth()
+    -- r66 (HealAssist): the text's full width (the row's string is bounded by the old menu width, so
+    -- GetStringWidth could never ask for more); GetStringWidth where the client has no unbounded one
+    local tw = r.t.GetUnboundedStringWidth and r.t:GetUnboundedStringWidth() or r.t:GetStringWidth()
     if type(tw) == "number" and not isSecret(tw) and tw + 24 > w then w = max(w, min(380, floor(tw + 24))) end
     y = y - 22
   end
@@ -982,6 +988,7 @@ function U:Confirm(text, onYes, yesText)
   -- (in a fight the keys can't be passed on: no keyboard then, or it would eat movement)
   local fight = InCombatLockdown and InCombatLockdown()
   confirmWin:EnableKeyboard(not fight)
+  if not fight and confirmWin.SetPropagateKeyboardInput then confirmWin:SetPropagateKeyboardInput(true) end   -- r66: (as the menu)
   -- open where the mouse is (Yes right under the cursor), kept on screen
   local scale = confirmWin:GetEffectiveScale() or 1
   local cx, cy = GetCursorPosition()
@@ -1023,6 +1030,19 @@ function U:Prompt(text, default, onOk)
   promptWin.edit:SetScript("OnEnterPressed", ok)
   promptWin:Show(); promptWin:Raise()
   promptWin.edit:SetFocus(); promptWin.edit:HighlightText()
+end
+-- r66 (HealAssist, user-approved): a fight starting closes an open menu and the are-you-sure / name boxes
+-- (they'd stay over the screen through the fight; a closed box does nothing, as Cancel)
+do
+  local ev = CreateFrame("Frame")
+  if ev.RegisterEvent then
+    pcall(ev.RegisterEvent, ev, "PLAYER_REGEN_DISABLED")
+    ev:SetScript("OnEvent", function()
+      LK.CloseMenu()
+      if confirmWin and confirmWin:IsShown() then confirmWin:Hide() end
+      if promptWin and promptWin:IsShown() then promptWin:Hide() end
+    end)
+  end
 end
 local copyWin
 function U:CopyBox(title, text, onImport)

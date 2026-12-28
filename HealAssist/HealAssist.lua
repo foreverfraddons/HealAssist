@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 65
+local REV = 67
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -64,18 +64,19 @@ local SPELLS = {
   -- found in your spellbook by name (ranks "Rank N" when it lists them). Prayer of Mending / Light's Vigil's
   -- timers are their buffs' ids (HOT_AURAS), not the casts'.
   PWS   = { class = "PRIEST",  name = "Power Word: Shield",  aura = true, ids = { 17, 592, 600, 3747, 6065, 6066, 10898, 10899, 10900, 10901 } },
-  PEN   = { class = "PRIEST",  name = "Penance",             maybe = true, byName = true, ids = {} },
+  PEN   = { class = "PRIEST",  name = "Penance",             maybe = true, byName = true, ids = { 402174, 1240720, 1240721 } },   -- r66: WoW Forever's ranks (Wowhead Forever)
+  BH    = { class = "PRIEST",  name = "Binding Heal",        maybe = true, byName = true, ids = { 1240770, 1240771, 1240772, 1240773, 1240774 } },   -- r66: WoW Forever (L32-56), you + your target
   POM   = { class = "PRIEST",  name = "Prayer of Mending",   maybe = true, byName = true,       ids = { 401859, 1240826, 1240827 } },
   HS    = { class = "PALADIN", name = "Holy Shock",          maybe = true, ids = { 20473, 20929, 20930 } },
   LOH   = { class = "PALADIN", name = "Lay on Hands",        ids = { 633, 2800, 10310 } },
-  LV    = { class = "PALADIN", name = "Light's Vigil",       maybe = true, byName = true,       ids = {} },
+  LV    = { class = "PALADIN", name = "Light's Vigil",       maybe = true, byName = true,       ids = { 1310911, 1311590, 1311595 } },   -- r66: the casts (the buffs are in HOT_AURAS)
   BOL   = { class = "PALADIN", name = "Beacon of Light",     maybe = true, aura = true, byName = true, ids = {} },
   ES    = { class = "SHAMAN",  name = "Earth Shield",        maybe = true, aura = true, byName = true, ids = { 974 } },
   SWM   = { class = "DRUID",   name = "Swiftmend",           maybe = true, ids = { 18562 } },
   LB    = { class = "DRUID",   name = "Lifebloom",           maybe = true, hot = true, byName = true, ids = {} },
   NOU   = { class = "DRUID",   name = "Nourish",             maybe = true, byName = true, ids = {} },
 }
-local ORDER = { "HW", "LHW", "CH", "RT", "ES", "GH", "HEAL", "LH", "FH", "RENEW", "POH", "PWS", "PEN", "POM", "HT", "RG", "REJ", "WG", "LB", "SWM", "NOU",
+local ORDER = { "HW", "LHW", "CH", "RT", "ES", "GH", "HEAL", "LH", "FH", "RENEW", "POH", "PWS", "PEN", "BH", "POM", "HT", "RG", "REJ", "WG", "LB", "SWM", "NOU",
   "HL", "FOL", "HS", "LOH", "LV", "BOL" }
 -- auras that heal over time but aren't a spell above (other spell IDs of the same effect):
 -- Riptide / Wild Growth's Season of Discovery IDs, Prayer of Mending's buff on its target (Forever + SoD)
@@ -212,13 +213,14 @@ local function buildRanks()
     local list = {}
     for r in pairs(by) do list[#list + 1] = r end
     table.sort(list)
-    local all, off = list, rankOff(key)
-    if off then
+    local all, offR = list, rankOff(key)        -- r66: (was "off", which hid the hidden-spells set above)
+    if offR then
       local use = {}
-      for _, r in ipairs(all) do if not off[r] then use[#use + 1] = r end end
+      for _, r in ipairs(all) do if not offR[r] then use[#use + 1] = r end end
       if #use > 0 then list = use end           -- every rank off: ignore the switches (never "not learned")
     end
-    rankCache[key] = { name = name, byRank = by, list = list, all = all, max = list[#list], unranked = unranked,
+    -- r66: bookRanked = the spellbook gave "Rank N" for it (casting "Name(Rank N)" only works then)
+    rankCache[key] = { name = name, byRank = by, list = list, all = all, max = list[#list], unranked = unranked, bookRanked = b ~= nil,
       icon = spellIcon(by[list[#list] or 0] or sp.ids[1] or sp.baseID) }
   end
 end
@@ -251,10 +253,10 @@ local function bindShort(mod, btn) return MODLABEL[mod] .. BTNSHORT[btn] end
 
 local LOOK = {
   on = true, solo = true, w = 92, h = 40, perCol = 5, spacing = 4, scale = 1, orient = "cols",
-  locked = true, marks = true, markNums = false, badge = false, combatBadge = false,
+  marks = true, markNums = false, badge = false, combatBadge = false,
   rangeFade = true, rangeAlpha = 0.4, rangeText = true, classColor = true, castBy = "id", at = nil, healthText = "percent", selfTest = false, zones = true,
   dispel = "right", dispelSize = 16, dispelColor = true, dispelText = true, dispelMine = true, dispelIdle = 0.3, dispelEngine = true, dispelWash = 0.15, rankRange = 50, hots = true, hotWho = "mine", hotSize = 14, hotMax = 3, hotPos = "TOPLEFT", roles = true, roleSize = 16, debuffs = true, debuffSize = 14, debuffMax = 3, deadRes = true,
-  reach = true, reachCH = 12.5, reachWG = 15,
+  reach = true, reachCH = 12.5, reachWG = 43.5,   -- r66: Forever's Wild Growth reaches 43.5 yd from its target
   soul = true, eui = false, round = 5, euiCure = "beside",
   sortScope = "group", combatVis = "off", fadeAlpha = 0.35, groupLabels = true, lgrid = true, lsnap = true, lgridSize = 16,
 }
@@ -333,6 +335,18 @@ local function fix(p)
   return p
 end
 P.fix = fix
+-- r66: the first n letters of a text (UTF-8 safe: a letter is never cut in half), as RAID.name does
+function P.cut(t, n)
+  if type(t) ~= "string" then return t end
+  local out, c = {}, 0
+  for ch in t:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+    c = c + 1
+    if c > n then break end
+    out[c] = ch
+  end
+  return table.concat(out)
+end
+function P.letters(t) local c = 0; for _ in t:gmatch("[%z\1-\127\194-\244][\128-\191]*") do c = c + 1 end return c end
 -- once per session: profiles set up, the one in use pointed at by h.look / h.classes
 function P.init(h)
   if P.ready == h then
@@ -368,6 +382,8 @@ function P.init(h)
   if type(h.profChar) ~= "table" then h.profChar = {} end
   if type(h.profAuto) ~= "table" then h.profAuto = {} end
   if type(h.tanks) ~= "table" then h.tanks = {} end
+  if type(h.tankIds) ~= "table" then h.tankIds = {} end     -- r67: [player id] = name key (marks that work where names are hidden)
+  if type(h.roleSeen) ~= "table" then h.roleSeen = {} end   -- r67: [player id or name key] = { role, time } the game showed
   h.look, h.classes = pr[cur].look, pr[cur].classes
   P.ready, P.h = h, h
   P.claim()
@@ -422,6 +438,7 @@ function P.point(name)
   local p = h.profiles[name]
   h.profLoaded = name
   h.look, h.classes = p.look, p.classes
+  P.gen = (P.gen or 0) + 1
 end
 -- switch now (out of a fight); in a fight it happens once the fight is over. Returns true when done now
 function P.switch(name)
@@ -461,13 +478,13 @@ function P.okName(n, except)
   if type(n) ~= "string" then return nil, "no name" end
   n = n:gsub("^%s+", ""):gsub("%s+$", ""):gsub("|", "")
   if n == "" then return nil, "no name" end
-  if #n > 32 then return nil, "too long (32 letters at most)" end
+  if P.letters(n) > 32 then return nil, "too long (32 letters at most)" end   -- r66: letters, not bytes
   if P.h.profiles[n] and n ~= except then return nil, "a profile with that name exists" end
   return n
 end
 -- a free name like "Raid healing 2"
 function P.freeName(base)
-  base = (type(base) == "string" and base ~= "") and base:sub(1, 28) or "Profile"
+  base = (type(base) == "string" and base ~= "") and P.cut(base, 28) or "Profile"
   if not P.h.profiles[base] then return base end
   for i = 2, 99 do local n = base .. " " .. i; if not P.h.profiles[n] then return n end end
   return base .. " " .. tostring(floor((GetTime and GetTime() or 0) % 10000))
@@ -641,7 +658,7 @@ function P.export(name, want)
   local p = h and h.profiles[name]
   if not p then return nil end
   local cls = UnitClass and select(2, UnitClass("player"))
-  local data = { v = 1, name = name, class = cls, rev = S.rev, parts = P.pack(p, want) }
+  local data = { v = 1, name = name, class = cls, rev = REV, parts = P.pack(p, want) }
   local raw = P.ser(data)
   return "!HA1!" .. P.enc(raw) .. "!" .. P.sum(raw)
 end
@@ -659,7 +676,7 @@ function P.decode(str)
   local data = P.parse(raw)
   if type(data) ~= "table" or type(data.parts) ~= "table" then return nil, "the string is broken" end
   if type(data.name) ~= "string" then data.name = "Imported" end
-  data.name = data.name:gsub("|", ""):sub(1, 32)
+  data.name = P.cut((data.name:gsub("|", "")), 32)      -- r66: never half a letter
   if data.name == "" then data.name = "Imported" end
   return data
 end
@@ -698,15 +715,48 @@ local function cleanLayouts(v)
   end
   return out
 end
+-- r66: numbers kept inside what the settings' own sliders can make, words only from their menus
+-- (an imported scale 0 or width -5 broke the frames)
+local CORNER = { TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true, CENTER = true }
+P.LOOKRANGE = { w = { 50, 200 }, h = { 20, 80 }, perCol = { 1, 10 }, spacing = { 0, 20 }, scale = { 0.5, 2 }, rangeAlpha = { 0.1, 1 },
+  roleSize = { 8, 28 }, round = { 0, 12 }, dispelSize = { 10, 30 }, dispelIdle = { 0, 1 }, dispelWash = { 0, 1 }, hotSize = { 8, 24 },
+  hotMax = { 1, 6 }, debuffSize = { 8, 24 }, debuffMax = { 1, 6 }, reachCH = { 5, 45 }, reachWG = { 5, 45 }, lgridSize = { 8, 64 }, fadeAlpha = { 0.05, 1 } }
+P.LOOKENUM = { orient = { cols = true, rows = true }, sortScope = { group = true, raid = true, off = true },
+  healthText = { percent = true, deficit = true, current = true, none = true }, combatVis = { off = true, fade = true, hide = true },
+  dispel = { right = true, left = true, off = true }, euiCure = { beside = true, edge = true, off = true }, hotWho = { mine = true, all = true },
+  castBy = { id = true, name = true }, hotPos = CORNER, debuffPos = CORNER }
+P.RAIDRANGE = { w = { 40, 140 }, h = { 18, 60 }, perCol = { 1, 10 }, spacing = { 0, 10 }, names = { 0, 12 }, magScale = { 1, 2 }, hotSize = { 8, 24 } }
+P.RAIDENUM = { when = { raid = true, always = true, never = true }, magSide = { RIGHT = true, LEFT = true }, hotPos = CORNER }
+local function inRange(v, r) if v ~= v then return nil end return math.max(r[1], math.min(r[2], v)) end   -- (NaN dropped)
+local BADKEY = { ESCAPE = true }
+-- a hover key's name (SHIFT-1, NUMPAD3, BUTTON4, ",", "SHIFT-;"...): what the Raid tab lets you type; never Escape,
+-- no "|", spaces or control characters
+local function okKey(k)
+  if type(k) ~= "string" then return "" end
+  k = k:gsub("^%s+", ""):gsub("%s+$", ""):upper()
+  if #k > 24 or k:find("[|%s%c]") or BADKEY[k] then return "" end
+  return k
+end
+P.okKey = okKey
 local function cleanRaid(v)
   local out, d = {}, P.raidDefaults or {}
   if type(v) ~= "table" then return out end
-  for k, x in pairs(v) do if type(k) == "string" and d[k] ~= nil and type(d[k]) == type(x) then out[k] = x end end
+  for k, x in pairs(v) do
+    if type(k) == "string" and d[k] ~= nil and type(d[k]) == type(x) then
+      if type(x) == "number" and P.RAIDRANGE[k] then x = inRange(x, P.RAIDRANGE[k]) end
+      if type(x) == "string" and P.RAIDENUM[k] and not P.RAIDENUM[k][x] then x = nil end
+      out[k] = x
+    end
+  end
   if type(v.keyList) == "table" then
+    -- r66: always 5 rows (a short list or one with holes broke the Raid tab); a missing row casts nothing
     out.keyList = {}
-    for i, row in ipairs(v.keyList) do
+    for i = 1, 5 do
+      local row = v.keyList[i]
       if type(row) == "table" and type(row.key) == "string" then
-        out.keyList[i] = { key = row.key, spell = (type(row.spell) == "string") and row.spell or nil, rank = (type(row.rank) == "string" or type(row.rank) == "number") and row.rank or nil }
+        out.keyList[i] = { key = okKey(row.key), spell = (type(row.spell) == "string") and row.spell or nil, rank = (type(row.rank) == "string" or type(row.rank) == "number") and row.rank or nil }
+      else
+        out.keyList[i] = { key = "", spell = "none", rank = "top" }
       end
     end
   end
@@ -717,14 +767,18 @@ local LOOKTABLE = { ed = cleanEd, layouts = cleanLayouts, raid = cleanRaid,
   edBy = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "10", "20", "40" }) do if type(v[k]) == "table" then o[k] = cleanEd(v[k]) end end end return o end,
   edEui = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "5", "10", "20", "40" }) do if type(v[k]) == "table" then o[k] = cleanEd(v[k]) end end end return o end,
   euiCureBy = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "5", "10", "20", "40" }) do if v[k] == "beside" or v[k] == "edge" or v[k] == "off" then o[k] = v[k] end end end return o end,
-  groupNick = function(v) local o = {}; if type(v) == "table" then for k, x in pairs(v) do if type(k) == "number" and type(x) == "string" then o[k] = x:gsub("|", ""):sub(1, 24) end end end return o end }
+  groupNick = function(v) local o = {}; if type(v) == "table" then for k, x in pairs(v) do if type(k) == "number" and type(x) == "string" then o[k] = P.cut((x:gsub("|", "")), 24) end end end return o end }
 local function cleanLook(src)
   local out = {}
   local d = P.defaults or {}
   for k, v in pairs(src) do
     if type(k) == "string" and not LOOKPOS[k] then
       if LOOKTABLE[k] then out[k] = LOOKTABLE[k](v)
-      elseif type(v) ~= "table" and (d[k] == nil or type(d[k]) == type(v)) then out[k] = v end
+      elseif type(v) ~= "table" and (d[k] == nil or type(d[k]) == type(v)) then
+        if type(v) == "number" and P.LOOKRANGE[k] then v = inRange(v, P.LOOKRANGE[k]) end   -- r66
+        if type(v) == "string" and P.LOOKENUM[k] and not P.LOOKENUM[k][v] then v = nil end
+        out[k] = v
+      end
     end
   end
   return out
@@ -772,6 +826,7 @@ end
 P.cleanLook = cleanLook
 -- write a string's parts into a profile (in place: the profile in use keeps its tables)
 function P.put(p, parts)
+  P.gen = (P.gen or 0) + 1                              -- r66: store() / CL() fill in the defaults again
   if type(parts.look) == "table" then
     local at, lay = p.look.at, p.look.layouts
     for k in pairs(p.look) do p.look[k] = nil end
@@ -871,8 +926,16 @@ end
 
 local function store()
   local g = G()
+  local P, h = S.HAP, g.healAssist
+  -- r66: fast path (about 30 calls per frame per paint): the defaults loop below runs only when the saved
+  -- tables are new or were rewritten (P.gen: P.put / P.point bump it); one-time migrations still checked
+  if h ~= nil and h == P.sh and P.ready == h then
+    P.init(h)
+    local l = h.look
+    if l == P.sl and h.classes == P.sc and P.sgen == P.gen and l.cleanV1 and l.badgeV2 and l.washV2 and l.roleV2 and l.wgV2 then return h end
+  end
   g.healAssist = type(g.healAssist) == "table" and g.healAssist or {}
-  local h = g.healAssist
+  h = g.healAssist
   S.HAP.init(h)                                    -- r57: the profile in use is h.look / h.classes
   h.look = type(h.look) == "table" and h.look or {}
   for k, v in pairs(LOOK) do if h.look[k] == nil then h.look[k] = v end end
@@ -883,7 +946,10 @@ local function store()
   -- diseased"): a faint wash + a coloured border around the bar instead. Old strong settings come down once.
   if not h.look.washV2 then h.look.washV2 = true; if (tonumber(h.look.dispelWash) or 0) > 0.15 then h.look.dispelWash = 0.15 end end
   if not h.look.roleV2 then h.look.roleV2 = true; if h.look.roleSize == 12 then h.look.roleSize = 16 end end   -- r40: bigger role icons
+  -- r66: Wild Growth's reach on Forever: the old 15 yd default becomes 43.5 (a value you set yourself stays)
+  if not h.look.wgV2 then h.look.wgV2 = true; if h.look.reachWG == 15 then h.look.reachWG = 43.5 end end
   h.classes = type(h.classes) == "table" and h.classes or {}
+  P.sh, P.sl, P.sc, P.sgen = h, h.look, h.classes, P.gen
   return h
 end
 local function L() return store().look end
@@ -892,6 +958,17 @@ S.HealAssistRaid = RAID
 local function CL()
   local h, cls = store(), myClass()
   local c = h.classes[cls]
+  -- r66: fast path: the same class table, untouched since its last full check (P.gen, binds table)
+  local P = S.HAP
+  if c ~= nil and c == P.ccl and P.cgen == P.gen and c.binds == P.cbd and c.binds ~= nil and c.noGuessV1 and c.live == nil and c.group == nil then
+    local cb = c.combat
+    local fine = cb == "max" or cb == "mid" or cb == "low"
+    for k, kind in pairs(RESERVED) do            -- (RESERVED clicks: still forced on every read)
+      local x = c.binds[k]
+      if type(x) ~= "table" or x.kind ~= kind then fine = false end
+    end
+    if fine then return c end
+  end
   if type(c) ~= "table" then c = {}; h.classes[cls] = c end
   if type(c.binds) ~= "table" then c.binds = defaultBinds(cls) end
   -- r26: a no-heal class with a cure still on the old target / menu defaults gets the cure clicks
@@ -911,13 +988,6 @@ local function CL()
     end
   end
   c.spells = type(c.spells) == "table" and c.spells or {}
-  c.group = type(c.group) == "table" and c.group or {}
-  local gr = c.group
-  if gr.on == nil then gr.on = true end
-  gr.minOthers = tonumber(gr.minOthers) or 2
-  gr.minMiss = tonumber(gr.minMiss) or 10
-  gr.rule = gr.rule or "all"
-  gr.range = tonumber(gr.range) or 12.5
   c.combat = c.combat or "max"
   c.custom = type(c.custom) == "table" and c.custom or {}
   -- r47: no more health-based rank guessing (user: smart / auto heal don't work in combat).
@@ -927,7 +997,8 @@ local function CL()
     for _, x in pairs(c.binds) do if type(x) == "table" and x.kind == "auto" then x.kind = "smart" end end
   end
   if c.combat ~= "max" and c.combat ~= "mid" and c.combat ~= "low" then c.combat = "max" end
-  c.live = false
+  c.live, c.group = nil, nil                       -- r66: old keys of the live rank / group heal tab (gone in r47)
+  P.ccl, P.cgen, P.cbd = c, P.gen, c.binds
   return c
 end
 -- per spell: th[rank] = "heal with this rank when missing at least th %", below = "low" / "skip"
@@ -977,16 +1048,27 @@ end
 -- Gauging
 ---------------------------------------------------------------------------
 local function exists(u) return u and bool(try(UnitExists, u)) end
+-- r66: offline only on a readable "no" from the game (a hidden answer counted as offline)
+function S.HAOffline(u)
+  if not UnitIsConnected then return false end
+  local c = try(UnitIsConnected, u)
+  if isSecret(c) then return false end
+  return c == false
+end
 local function missingPct(u)
   if not exists(u) then return nil end
-  if bool(try(UnitIsDeadOrGhost, u)) or (UnitIsConnected and not bool(try(UnitIsConnected, u))) then return nil end
+  -- r66: offline only on a readable "no" (a hidden answer read as offline)
+  if bool(try(UnitIsDeadOrGhost, u)) or (S.HAOffline(u)) then return nil end
   local cur, mx = try(UnitHealth, u), try(UnitHealthMax, u)
   if not sec(cur, mx) and type(cur) == "number" and type(mx) == "number" and mx > 0 then return max(0, (mx - cur) / mx * 100) end
   -- the game hid the numbers: try the percent API (may still be readable)
   if UnitHealthPercent then
     local p = try(UnitHealthPercent, u)
     if type(p) == "number" and not isSecret(p) then
-      if p <= 1.0001 then p = p * 100 end
+      -- r66: the scale the game uses (S.HACurveScale, found out of combat by detectScale); the old guess
+      -- (<= 1.0001 = 0-1) only while it isn't known yet - it read 1% health as full on a 0-100 client
+      local sc = S.HACurveScale
+      if sc == 1 or (sc ~= 100 and p <= 1.0001) then p = p * 100 end
       return max(0, 100 - p)
     end
   end
@@ -1051,21 +1133,83 @@ function RL.names()
   table.sort(out)
   return out
 end
-function RL.mark(n, on)
+-- r67 (user: "I marked treat as tank and its still not using the tank profile" - in a dungeon): inside instances
+-- WoW Forever hides names (and roles) from addon code, so a mark kept only by name never matched there. A mark
+-- now also keeps the person's player id (when readable) and, for this session, the frame's unit (party1, raid7...)
+-- when nothing else can be read; roles the game did show (outside) are remembered and used where it hides them.
+RL.units = {}                                         -- [unit token] = name key, this session only
+-- (someone joined or left: the slots move, so slot marks go - name and id marks stay)
+S:On("GROUP_ROSTER_UPDATE", function()
+  local n = GetNumGroupMembers and try(GetNumGroupMembers) or 0
+  if isSecret(n) then wipe(RL.units); RL.lastN = nil; return end   -- (can't tell who came or went: slot marks go)
+  if RL.lastN and n ~= RL.lastN then wipe(RL.units) end
+  RL.lastN = n
+end)
+local function readable(v) return type(v) == "string" and not isSecret(v) and v ~= "" end   -- (secret first: comparing one errors)
+function RL.guid(u) local g = try(UnitGUID, u); return readable(g) and g or nil end
+function RL.mark(n, on, u)
   local k = RL.key(n)
   if not k then return nil end
-  store().tanks[k] = on and true or nil
+  local h = store()
+  h.tanks[k] = on and true or nil
+  local g = type(u) == "string" and RL.guid(u)
+  if g then h.tankIds[g] = on and k or nil end
+  if not on then
+    for id, kk in pairs(h.tankIds) do if kk == k then h.tankIds[id] = nil end end
+    for tok, kk in pairs(RL.units) do if kk == k then RL.units[tok] = nil end end
+  elseif type(u) == "string" and not g and (u:match("^party%d$") or u:match("^raid%d%d?$")) then
+    RL.units[u] = k
+  end
   return k
+end
+-- the role the game showed for this person, kept for when it hides it (newest 300)
+function RL.seen(u, k, r)
+  local h = store()
+  local id = RL.guid(u) or k
+  if not id then return nil end
+  if r then
+    local e = h.roleSeen[id]
+    if e and e[1] == r then e[2] = time and time() or 0       -- (still that role: the 4 hours count from the last read)
+    else
+      h.roleSeen[id] = { r, time and time() or 0 }
+      local n, oldest, ot = 0, nil, nil
+      for i, v in pairs(h.roleSeen) do n = n + 1; if type(v) == "table" and (not ot or (v[2] or 0) < ot) then oldest, ot = i, v[2] or 0 end end
+      if n > 300 and oldest then h.roleSeen[oldest] = nil end
+    end
+    return r
+  end
+  local e = h.roleSeen[id] or (k and h.roleSeen[k])
+  if type(e) ~= "table" then return nil end
+  if time and (time() - (e[2] or 0)) > 4 * 3600 then return nil end   -- (older than 4 hours: another group, maybe another role)
+  return e[1]
 end
 -- is the person on this frame a tank? Their tank role (when the game lets addons read it), the raid's
 -- Main Tank, or a name on your list. No guessing from class or form (user, r39).
 function RL.isTank(b)
   local u = b and b:GetAttribute("unit")
-  if type(u) ~= "string" or isSecret(u) or not exists(u) then return false end
+  if type(u) ~= "string" or isSecret(u) then return false end
+  local ex = try(UnitExists, u)
+  if not isSecret(ex) and not ex then return false end   -- r67: a hidden "exists" (instances) is not "nobody there"
+  return RL.why(u) ~= nil
+end
+-- why this person counts as a tank (nil = not one): "list", "id", "slot", "role", "seen"
+function RL.why(u)
+  local h = store()
   local k = RL.unitKey(u)
-  if k and store().tanks[k] then return true end
+  local g = RL.guid(u)
+  if k and h.tanks[k] then
+    if g and h.tankIds[g] ~= k then h.tankIds[g] = k end   -- (learnt while the name reads: matches inside too)
+    return "list"
+  end
+  if g and h.tankIds[g] and h.tanks[h.tankIds[g]] then return "id" end
+  if not k and not g and RL.units[u] and h.tanks[RL.units[u]] then return "slot" end
   local r = RAID.roleRead and RAID.roleRead(u)        -- (a fresh read: the role icon's cache stays its own)
-  return r == "TANK" or r == "MAINTANK"
+  if r == "SECRET" then                               -- hidden here: the role the game showed before
+    local s = RL.seen(u, k)
+    return (s == "TANK" or s == "MAINTANK") and "seen" or nil
+  end
+  RL.seen(u, k, type(r) == "string" and r or "NONE")  -- (readable: what it says now, "no role" included)
+  return (r == "TANK" or r == "MAINTANK") and "role" or nil
 end
 -- run fn for one frame with that frame's steps
 function RL.run(b, fn, ...)
@@ -1096,16 +1240,6 @@ local function pickRank(key, miss)
 end
 S.HealAssistPickRank = pickRank
 
-local function roster()
-  local out = {}
-  if IsInRaid and IsInRaid() then
-    for i = 1, (GetNumGroupMembers and GetNumGroupMembers() or 0) do out[#out + 1] = "raid" .. i end
-  else
-    out[1] = "player"
-    for i = 1, 4 do if exists("party" .. i) then out[#out + 1] = "party" .. i end end
-  end
-  return out
-end
 local function same(a, b) return a == b or bool(try(UnitIsUnit, a, b)) end
 local function pos(u)
   if not UnitPosition then return nil end
@@ -1120,13 +1254,6 @@ local function inMyRange(u)
   if checked == false then return true end   -- the game couldn't check: count it
   return inR and true or false
 end
--- is b close enough to a for a jump? second value: true when real positions were used
-local function near(a, b, range)
-  local ax, ay, ai = pos(a)
-  local bx, by, bi = pos(b)
-  if ax and bx then return ai == bi and ((ax - bx) ^ 2 + (ay - by) ^ 2) <= range * range, true end
-  return inMyRange(b), false
-end
 local function subgroupOf(u)
   if not (IsInRaid and IsInRaid()) or not GetRaidRosterInfo then return 1 end
   for i = 1, (GetNumGroupMembers() or 0) do
@@ -1140,7 +1267,11 @@ local function castValue(key, r)
   local R = ranks(key)
   if not R or not r then return nil end
   if R.unranked then return (L().castBy == "name") and R.name or R.byRank[1] end
-  if L().castBy == "name" then return R.name .. "(Rank " .. r .. ")" end
+  if L().castBy == "name" then
+    -- r66: a WoW Forever spell whose ranks come from its ids (the spellbook says no "Rank N"): by its id
+    if SPELLS[key] and SPELLS[key].byName and not R.bookRanked and R.byRank[r] then return R.byRank[r] end
+    return R.name .. "(Rank " .. r .. ")"
+  end
   return R.byRank[r] or (R.name .. "(Rank " .. r .. ")")
 end
 local function rankLabel(key, r) return sname(key) .. " |cffaaaaaa(Rank " .. tostring(r) .. ")|r" end
@@ -1179,6 +1310,7 @@ local function resolve(b, u, forCombat)
 end
 S.HealAssistResolve = resolve
 function S.HealAssistRanksForTest(key) local R = ranks(key); return R and R.list or {} end
+S.HARK.get = function(key) return ranks(key) end      -- r66: (tests: the whole rank entry)
 
 -- the binding whose spell the frame marks show (left click, else the first spell binding)
 local function primaryKey()
@@ -1200,16 +1332,19 @@ local function comboFor(key, r)
   local binds = CL().binds
   local cm = CL().combat
   local best, bestRank, low, lowRank
+  -- r66: the ranks in use for these steps (a tank's own switches), as resolve() does
+  local list = S.HARL.list(key, R)
+  local top = list[#list] or R.max
   for _, mod in ipairs(MODS) do for btn = 1, 5 do
     local x = binds[bindKey(mod, btn)]
     if type(x) == "table" and x.key == key then
       local c
       if x.kind == "rank" then
-        for _, k in ipairs(R.list) do if k <= (tonumber(x.rank) or 1) then c = k end end
-        c = c or R.list[1]
-      elseif x.kind == "max" then c = R.max
+        for _, k in ipairs(list) do if k <= (tonumber(x.rank) or 1) then c = k end end
+        c = c or list[1]
+      elseif x.kind == "max" then c = top
       elseif x.kind == "smart" then
-        c = (cm == "mid" and R.list[ceil(#R.list / 2)]) or (cm == "low" and R.list[1]) or R.max
+        c = (cm == "mid" and list[ceil(#list / 2)]) or (cm == "low" and list[1]) or top
       end
       if c then
         local combo = bindShort(mod, btn)
@@ -1228,6 +1363,7 @@ end
 -- widget. One step curve per rank -> only the right "R3" label is visible.
 ---------------------------------------------------------------------------
 local curveState = { ok = nil, scale = 1, sig = nil, list = {} }
+S.HACurveState = curveState                        -- r66: (tests / missingPct read the scale)
 local function newCurve(points)
   if not (C_CurveUtil and C_CurveUtil.CreateCurve) then return nil end
   local c = try(C_CurveUtil.CreateCurve)
@@ -1295,11 +1431,13 @@ local function detectScale()
   if type(p) == "number" and not isSecret(p) and p > 0 then
     curveState.scale = p > 1.5 and 100 or 1
     curveState.scaleChecked = true
+    S.HACurveScale = curveState.scale              -- r66: missingPct reads it (curveState is declared after it)
   end
 end
 local function buildCurves(key)
   if S.HARL.on() then return S.HARL.run(nil, buildCurves, key) end   -- r57: one set of badge curves (Everyone's steps)
-  local sig = key and (key .. ":" .. rwEntry(key).curves) or ""
+  -- r66: the scale is part of it: curves first built in combat (scale 1) are rebuilt once it is known
+  local sig = key and (key .. ":" .. rwEntry(key).curves .. ":" .. curveState.scale) or ""
   if curveState.sig == sig then return curveState.list end
   curveState.sig, curveState.list = sig, {}
   if not key or curveState.ok == false then return curveState.list end
@@ -1332,6 +1470,7 @@ end
 ---------------------------------------------------------------------------
 local anchor, header, kids = nil, nil, {}
 local test = { on = false, size = 5, frames = {}, data = {} }   -- test mode (see below)
+S.HATestState = test                               -- r66: (tests)
 local placeTest
 local pending = false
 local function classRGB(u)
@@ -1484,7 +1623,14 @@ function E.apply(r)
 end
 function E.refresh(id, pvOnly)
   local pv = E.win and E.win.pv
-  for r, m in pairs(E.regs) do if m.id == id and (not pvOnly or m.owner == pv) then pcall(E.apply, r) end end
+  -- r66: only this part's regions (E.byId), not a walk over every region of every frame
+  local set = E.byId[id]
+  if set then
+    for r in pairs(set) do
+      local m = E.regs[r]
+      if m and m.id == id and (not pvOnly or m.owner == pv) then pcall(E.apply, r) end
+    end
+  end
   if isCure(id) then
     if pvOnly then if pv then pcall(S.HealAssistDispelButtons, pv) end
     elseif S.HAERefreshCure then pcall(S.HAERefreshCure) end
@@ -1785,7 +1931,7 @@ local function styleKid(b)
   b.tgt = CreateFrame("Frame", nil, b, BACKDROP_T); b.tgt:SetPoint("TOPLEFT", -1, 1); b.tgt:SetPoint("BOTTOMRIGHT", 1, -1)
   if b.tgt.SetBackdrop then b.tgt:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 }); b.tgt:SetBackdropBorderColor(C(th0.gold)) end
   b.tgt:SetFrameLevel(b.over:GetFrameLevel() + 1); b.tgt:Hide()
-  b.haA, b.haLabel = {}, {}
+  b.haLabel = {}
   b:HookScript("OnEnter", function(self) S.HealAssistTooltip(self) end)
   b:HookScript("OnLeave", function(self) GameTooltip:Hide(); if S.HealAssistReachLeave then S.HealAssistReachLeave(self) end end)
   b:HookScript("PostClick", function(self, button) if S.HealAssistNoteClick then S.HealAssistNoteClick(self, button) end end)
@@ -1812,7 +1958,9 @@ local function layoutMarks(b, key)
   if not key or not l.marks or b.haNoRanks then return end
   local hp, over, marks, nums = b.haHp or b.hp, b.haOver or b.over, b.haMarks or b.marks, b.haMarkNums or b.markNums   -- r52: ha- fields on other addons' frames
   local w = hp:GetWidth()
-  if not w or w <= 0 then w = (l.w or 90) - 2 end
+  if isSecret(w) then w = nil end
+  -- r66: no width yet (a bar not laid out): drawn from the look's width, but done again on the next paint
+  if not w or w <= 0 then w = (l.w or 90) - 2; b.haMarkSig = nil end
   local i, lastX = 0, nil
   for idx, win in ipairs(rankWindows(key)) do
     local x = floor(w * win.hi + 0.5)
@@ -1837,52 +1985,9 @@ end
 ---------------------------------------------------------------------------
 -- Health hidden from addons (WoW Forever hides UnitHealth even out of combat - seen in
 -- the user's click log 2026-11-20: hp/percent "secret", only max health readable).
--- The game still evaluates a curve on the health percent for us. A STEP curve whose
--- steps are the rank windows and whose values are the spell IDs gives "the right
--- spell ID for this health" as a hidden number: it goes straight into the click's
--- spell attribute (out of combat) and, as "R%d", into the badge (in and out of combat).
--- Our code never sees the health or the rank. If the game won't cast from that value,
--- two clicks without a cast switch it off (hc.attrOK = false) and the old rules return.
+-- r66: the old "game picks the rank from a curve" click / badge (unused since r42 / r47) is gone;
+-- the raid letter badges still use curves (buildCurves).
 ---------------------------------------------------------------------------
-local hc = { attrOK = nil, misses = 0, cache = {}, pending = nil }
-S.HealAssistHC = hc
-local function stepCurve(points)
-  if not (C_CurveUtil and C_CurveUtil.CreateCurve and Enum and Enum.LuaCurveType and Enum.LuaCurveType.Step) then return nil end
-  local c = try(C_CurveUtil.CreateCurve)
-  if not c or not c.SetType or not pcall(c.SetType, c, Enum.LuaCurveType.Step) then return nil end
-  for _, p in ipairs(points) do if not pcall(c.AddPoint, c, p[1], p[2]) then return nil end end
-  return c
-end
--- health fraction -> spell ID ("id") or rank number ("rank") of the rank to cast
-local function rankCurve(key, what)
-  local R = ranks(key)
-  if not R or not R.max then return nil end
-  local wins = rankWindows(key)
-  local parts = { key, what, curveState.scale }
-  for _, w in ipairs(wins) do parts[#parts + 1] = w.r .. "/" .. w.lo end
-  local sig = table.concat(parts, ":")
-  local c = hc.cache[sig]
-  if c ~= nil then return c or nil end
-  table.sort(wins, function(a, b2) return a.lo < b2.lo end)
-  local pts = {}
-  for _, w in ipairs(wins) do
-    local y = (what == "rank") and w.r or R.byRank[w.r]
-    if not y then hc.cache[sig] = false return nil end
-    -- a window starts just above its low edge (exactly 15% missing still counts for the 15% rank)
-    pts[#pts + 1] = { (w.lo > 0 and (w.lo + 0.00001) or 0) * curveState.scale, y }
-  end
-  if #pts == 0 then hc.cache[sig] = false return nil end
-  if pts[1][1] > 0 then table.insert(pts, 1, { 0, pts[1][2] }) end
-  c = stepCurve(pts)
-  hc.cache[sig] = c or false
-  return c
-end
--- the hidden "spell ID for this health" of a spell on a unit (nil if not possible)
-local function hcValue(u, key, what)
-  local c = rankCurve(key, what)
-  if not c or not UnitHealthPercent then return nil end
-  return try(UnitHealthPercent, u, false, c)
-end
 local function healthHidden(u)
   local cur = try(UnitHealth, u)
   return isSecret(cur) or (u and exists(u) and type(cur) ~= "number")
@@ -1893,6 +1998,7 @@ local function setAttr(b, k, v)
   local cur = b:GetAttribute(k)
   if not isSecret(cur) and not isSecret(v) and cur == v then return end
   b:SetAttribute(k, v)
+  b.haWrites = (b.haWrites or 0) + 1         -- r66: lets the EllesmereUI tick skip remember() when nothing was written
 end
 -- point the clicks of one frame at the right spells (out of combat only)
 
@@ -1928,6 +2034,9 @@ function RAID.cfg()
     r.keyList = {}
     for i, d in ipairs(KEYDEF) do r.keyList[i] = { key = d.key, spell = d.spell, rank = d.rank } end
   end
+  for i = 1, 5 do                                  -- r66: always 5 rows (the Raid tab and hover keys read all 5)
+    if type(r.keyList[i]) ~= "table" then r.keyList[i] = { key = "", spell = "none", rank = "top" } end
+  end
   if type(r.tier) ~= "table" then r.tier = {} end
   for _, row in ipairs(r.keyList) do if type(row) == "table" and row.rank == "smart" then row.rank = "top" end end   -- r47: no health guess
   return r
@@ -1955,10 +2064,14 @@ local trCache = {}
 function RAID.tierRanks(key)
   local R = key and ranks(key)
   if not R or not R.max then return nil end
-  local list, n, t = R.list, #R.list, RAID.cfg().tier
-  local c = trCache[key]
-  if c and c.R == R and c.t1 == t[1] and c.t2 == t[2] and c.t3 == t[3] then return c.out, c.auto end
-  local auto = { list[max(1, ceil(n * 0.3))], list[max(1, ceil(n * 0.65))], R.max }
+  -- r66: a tank's own rank switches count (S.HARL.list), so tanks get their own cache entry ("#T")
+  local list = S.HARL.list(key, R)
+  local n, t = #list, RAID.cfg().tier
+  local ck = S.HARL.on() and (key .. "#T") or key
+  local c = trCache[ck]
+  local ls = (list == R.list) and "" or table.concat(list, ",")   -- (a tank's list is made new each time)
+  if c and c.R == R and c.ls == ls and c.t1 == t[1] and c.t2 == t[2] and c.t3 == t[3] then return c.out, c.auto end
+  local auto = { list[max(1, ceil(n * 0.3))], list[max(1, ceil(n * 0.65))], list[n] or R.max }
   local out = {}
   for i = 1, 3 do
     local want = tonumber(t[i]) or auto[i]
@@ -1966,7 +2079,7 @@ function RAID.tierRanks(key)
     for _, x in ipairs(list) do if x <= want then got = x end end
     out[i] = got
   end
-  trCache[key] = { R = R, t1 = t[1], t2 = t[2], t3 = t[3], out = out, auto = auto }
+  trCache[ck] = { R = R, ls = ls, t1 = t[1], t2 = t[2], t3 = t[3], out = out, auto = auto }
   return out, auto
 end
 function RAID.groupKey() local k = GROUPKEY[myClass()]; return k and SPELLS[k] and k or nil end
@@ -2017,8 +2130,10 @@ function RAID.name(nm)
 end
 -- hover keys: which key casts what on this frame (out of combat; zones and the magnifier copy it)
 function RAID.keyAttrs(b, u, forCombat)
+  -- r66: over the magnifier the keys click the frame it shows (ENTER binds that one): nothing to write on it
+  if b.haMag then return end
   local r = RAID.cfg()
-  local on = r.keys and (RAID.frame(b) or (b.haMag and RAID.applied)) and true or false
+  local on = r.keys and RAID.frame(b) and true or false
   for i = 1, 5 do
     local row = r.keyList[i]
     local kname = on and type(row) == "table" and type(row.key) == "string" and S.Trim(row.key) ~= "" and S.Trim(row.key):upper() or nil
@@ -2033,14 +2148,13 @@ function RAID.keyAttrs(b, u, forCombat)
         setAttr(b, "type-hakey" .. i, typ); setAttr(b, "spell-hakey" .. i, spell); setAttr(b, "macrotext-hakey" .. i, mt)
       end
     end
-    if S.HealAssistLiveAttrs then S.HealAssistLiveAttrs(b, "", "-hakey" .. i, nil) end   -- r47: no live rank
   end
 end
 -- secure snippets on every frame, zone and the magnifier (run as secure code, also in combat)
 local ENTER = [=[
   local f = self
   if self:GetAttribute("ha-zone") then f = self:GetParent() end
-  -- keys click the frame itself (its live rank measures the bar); over the magnifier: the frame it shows
+  -- keys click the frame itself; over the magnifier: the frame it shows
   local nm, kf = f:GetName(), f
   if f:GetAttribute("ha-ismag") then
     nm = f:GetAttribute("ha-src")
@@ -2412,12 +2526,6 @@ local function updateClicks(b, forCombat)
   -- has nobody yet at the pull (someone joins in the fight, a raid group block the game fills in combat)
   local stand = not u and (b.haMag or forCombat) and true or false
   if stand then u = "player" end
-  -- can't read their health out of combat? let the secure click measure the bar instead
-  local blind = u and not stand and exists(u) and (function()
-    local cur, mx = try(UnitHealth, u), try(UnitHealthMax, u)
-    return sec(cur, mx) or type(cur) ~= "number"
-  end)() or nil
-  if b:GetAttribute("ha-blind") ~= blind then b:SetAttribute("ha-blind", blind) end
   local binds = CL().binds
   b.haBadgeText = nil
   for _, mod in ipairs(MODS) do
@@ -2436,7 +2544,6 @@ local function updateClicks(b, forCombat)
         b.haLabel[bk] = label
       end
       if bk == "|1" then b.haBadgeText = badge end
-      S.HealAssistLiveAttrs(b, mod, btn, bind)
     end
   end
   setAttr(b, "ha-raid", RAID.frame(b) or nil)
@@ -2594,147 +2701,13 @@ function S.HealAssistZones(b)
 end
 
 ---------------------------------------------------------------------------
--- Live rank in combat (the workaround).
--- In combat our Lua may not read health or change what a click casts. But two things
--- still work there:
---   1) a StatusBar fed the (secret) health draws its fill at the right width - the
---      client does that, our code never sees the number;
---   2) a secure snippet wrapped around the frame's OnClick runs as secure code: it may
---      read the size of protected frames and set the click's spell attributes, in combat.
--- So each frame gets an invisible "probe" StatusBar fed the health, and a protected frame
--- anchored to the fill's right edge. On every click the secure snippet measures
--- probe width / full width = health fraction, picks the rank from the steps (written
--- r47: switched off for good (it measured health = guessing); kept dormant (ha-live false).
--- into attributes out of combat) and sets the spell for this very click. Auto clicks
--- measure every frame the same way for the group heal (no positions in combat: anyone
--- in the group counts as "near"). If the game refuses any of it, the click just casts
--- the "in combat" fallback rank that was set before the fight.
+-- Health probes: an invisible StatusBar fed the (hidden) health + a frame on its fill's right edge;
+-- their widths give the missing % where the game hides the numbers (missingPct's last way).
+-- r66: the old "live rank" (a secure OnClick snippet that measured them on the click, switched off for
+-- good in r47) and everything that only fed it are gone.
 ---------------------------------------------------------------------------
 local secure
-local LIVE_SNIPPET = [=[
-  if self:GetAttribute("ha-deadclick") then return end      -- a dead person's click casts the revive (RES snippet)
-  if not owner:GetAttribute("ha-live") then return end
-  if not PlayerInCombat() and not self:GetAttribute("ha-blind") then return end
-  local btn = (button == "LeftButton" and 1) or (button == "RightButton" and 2) or (button == "MiddleButton" and 3) or (button == "Button4" and 4) or (button == "Button5" and 5)
-  local mod = ""
-  if button == "hakey1" or button == "hakey2" or button == "hakey3" or button == "hakey4" or button == "hakey5" then
-    btn = "-" .. button                     -- raid hover key: attributes are type-hakeyN / spell-hakeyN
-  else
-    if not btn then return end
-    local sh, ct, al = IsShiftKeyDown(), IsControlKeyDown(), IsAltKeyDown()
-    if sh and not ct and not al then mod = "shift-" elseif ct and not sh and not al then mod = "ctrl-" elseif al and not sh and not ct then mod = "alt-" elseif sh or ct or al then return end
-  end
-  local sfx = mod .. btn
-  local kind = self:GetAttribute("ha-k-" .. sfx)
-  if not kind then return end
-  local idx = self:GetAttribute("ha-i")
-  local pr, fu = owner:GetFrameRef("p" .. idx), owner:GetFrameRef("f" .. idx)
-  if not pr or not fu then return end
-  local fw = fu:GetWidth()
-  if not fw or fw <= 0 then return end
-  local m = 1 - (pr:GetWidth() or fw) / fw
-  if m < 0 then m = 0 elseif m > 1 then m = 1 end
-  local use = ""
-  if kind == "a" or kind == "g" then
-    local gn = self:GetAttribute("ha-gn-" .. sfx) or 0
-    if gn > 0 then
-      local need = owner:GetAttribute("ha-gothers") or 2
-      local mm = owner:GetAttribute("ha-gmin") or 0.1
-      local jumps = self:GetAttribute("ha-gj-" .. sfx) or 2
-      local me = self:GetAttribute("unit")
-      local hurt, t1, t2, t3, t4 = 0, -1, -1, -1, -1
-      for i = 1, 40 do
-        local k = owner:GetFrameRef("k" .. i)
-        if k and k:IsVisible() and k:GetAttribute("unit") and k:GetAttribute("unit") ~= me then
-          local p2, f2 = owner:GetFrameRef("p" .. i), owner:GetFrameRef("f" .. i)
-          local w2 = f2 and f2:GetWidth()
-          if p2 and w2 and w2 > 0 then
-            local x = 1 - (p2:GetWidth() or w2) / w2
-            if x >= mm then hurt = hurt + 1 end
-            if x > t1 then t4 = t3; t3 = t2; t2 = t1; t1 = x
-            elseif x > t2 then t4 = t3; t3 = t2; t2 = x
-            elseif x > t3 then t4 = t3; t3 = x
-            elseif x > t4 then t4 = x end
-          end
-        end
-      end
-      if kind == "g" or (hurt >= need and m >= mm) then
-        local v, sum, cnt = m, m, 1
-        if jumps >= 1 and t1 >= 0 then if t1 < v then v = t1 end sum = sum + t1; cnt = cnt + 1 end
-        if jumps >= 2 and t2 >= 0 then if t2 < v then v = t2 end sum = sum + t2; cnt = cnt + 1 end
-        if jumps >= 3 and t3 >= 0 then if t3 < v then v = t3 end sum = sum + t3; cnt = cnt + 1 end
-        if jumps >= 4 and t4 >= 0 then if t4 < v then v = t4 end sum = sum + t4; cnt = cnt + 1 end
-        if owner:GetAttribute("ha-grule") == "avg" then v = sum / cnt end
-        m = v; use = "g"
-      end
-    end
-  end
-  local n = self:GetAttribute("ha-" .. use .. "n-" .. sfx) or 0
-  if n == 0 then return end
-  local pick
-  for i = 1, n do
-    if m + 0.005 >= (self:GetAttribute("ha-" .. use .. "t-" .. sfx .. "-" .. i) or 2) then pick = i end
-  end
-  if not pick then
-    if self:GetAttribute("ha-" .. use .. "skip-" .. sfx) then
-      self:SetAttribute(mod .. "type" .. btn, "none")
-      self:SetAttribute("ha-last", "skip")
-      return
-    end
-    pick = 1
-  end
-  self:SetAttribute(mod .. "type" .. btn, "spell")
-  self:SetAttribute(mod .. "spell" .. btn, self:GetAttribute("ha-" .. use .. "v-" .. sfx .. "-" .. pick))
-  self:SetAttribute("ha-lastm", m)
-  self:SetAttribute("ha-last", (self:GetAttribute("ha-" .. use .. "l-" .. sfx .. "-" .. pick) or "?"))
-]=]
-
--- a spell's known ranks as the snippet needs them: { { th = fraction, v = cast value, l = label } } ascending
-local function liveList(key)
-  local R = ranks(key)
-  local out = {}
-  if not R or not R.max then return out end
-  local f = 0
-  for _, r in ipairs(R.list) do
-    f = max(f, th(key, r))
-    out[#out + 1] = { th = f / 100, v = castValue(key, r), l = (SPELLS[key].group and (key == "CH" and "CH" or "G") or "R") .. r }
-  end
-  return out
-end
-local function writeList(b, prefix, sfx, list, skip)
-  local old = b.haA["n:" .. prefix .. sfx] or 0
-  setAttr(b, "ha-" .. prefix .. "n-" .. sfx, #list > 0 and #list or nil)
-  for i = 1, max(old, #list) do
-    local e = list[i]
-    setAttr(b, "ha-" .. prefix .. "t-" .. sfx .. "-" .. i, e and e.th or nil)
-    setAttr(b, "ha-" .. prefix .. "v-" .. sfx .. "-" .. i, e and e.v or nil)
-    setAttr(b, "ha-" .. prefix .. "l-" .. sfx .. "-" .. i, e and e.l or nil)
-  end
-  b.haA["n:" .. prefix .. sfx] = #list
-  setAttr(b, "ha-" .. prefix .. "skip-" .. sfx, skip and true or nil)
-end
-function S.HealAssistLiveAttrs(b, mod, btn, bind)
-  if combat() or not secure or not b.probe then return end
-  local sfx = (mod ~= "" and (mod .. "-") or "") .. btn
-  local kind = nil          -- r47: the live rank (measuring health on the click) is gone
-  setAttr(b, "ha-k-" .. sfx, kind)
-  if not kind then return end
-  local single = (kind ~= "g") and liveList(bind.key) or {}
-  writeList(b, "", sfx, single, spellCfg(bind.key).below == "skip")
-  local g = (kind == "g") and bind.key or nil
-  local glist = g and liveList(g) or {}
-  writeList(b, "g", sfx, glist, false)
-  setAttr(b, "ha-gj-" .. sfx, g and ((SPELLS[g].jumps or 3) - 1) or nil)
-end
-local function liveHandlerAttrs()
-  if not secure or combat() then return end
-  local c = CL()
-  secure:SetAttribute("ha-live", false)     -- r47: live rank removed (health guessing)
-  secure:SetAttribute("ha-gothers", c.group.minOthers)
-  secure:SetAttribute("ha-gmin", c.group.minMiss / 100)
-  secure:SetAttribute("ha-grule", c.group.rule)
-end
-S.HealAssistLiveHandler = liveHandlerAttrs
+S.HealAssistLiveHandler = function() end           -- (kept as a no-op: Command Center's core may call it)
 -- missing % of a unit from its frame's probe (when the game hides the numbers)
 function S.HealAssistMeasure(u)
   for _, b in ipairs(kids) do
@@ -2772,11 +2745,6 @@ local function buildProbe(b, i)
   local full = CreateFrame("Frame", nil, b, "SecureFrameTemplate")
   full:SetAllPoints(b.pbar)
   b.probe, b.full = probe, full
-  b:SetAttribute("ha-i", i)
-  secure:SetFrameRef("k" .. i, b)
-  secure:SetFrameRef("p" .. i, probe)
-  secure:SetFrameRef("f" .. i, full)
-  secure:WrapScript(b, "OnClick", LIVE_SNIPPET)
 end
 local function makeProbe(b, i)
   if b.probe or not secure or S.HealAssistLiveBroken then return end
@@ -2811,7 +2779,6 @@ local function abbrev(v)
   end
   return fmt("%d", v) or fmt("%s", v)
 end
-local fullCurve   -- 1 when hurt, 0 at full health (hides "-0" in combat)
 local function setFS(fs, text) if text == nil or not pcall(fs.SetText, fs, text) then fs:SetText("") return false end return true end
 local function blizzText(b, u, cur, mx, mode)
   if textState.blizz == false or not TextStatusBar_UpdateTextStringWithValues then return false end
@@ -2857,8 +2824,14 @@ local function healthText(b, u, cur, mx, dead)
       local a = abbrev(miss)
       done = setFS(fs, a ~= nil and (fmt("-%s", a)) or nil)
       if done and UnitHealthPercent then
-        if fullCurve == nil then fullCurve = newCurve(windowPoints(0, 0.999, curveState.scale)) or false end
-        if fullCurve then local v = try(UnitHealthPercent, u, false, fullCurve); if v ~= nil then pcall(fs.SetAlpha, fs, v) end end
+        -- 1 when hurt, 0 at full health (hides "-0" in combat); r66: kept on curveState with its scale,
+        -- made again when the scale changes (it was cached at 0-1 before the scale was known)
+        if curveState.full == nil or curveState.fullScale ~= curveState.scale then
+          curveState.full = newCurve(windowPoints(0, 0.999, curveState.scale)) or false
+          curveState.fullScale = curveState.scale
+        end
+        local fc = curveState.full
+        if fc then local v = try(UnitHealthPercent, u, false, fc); if v ~= nil then pcall(fs.SetAlpha, fs, v) end end
       end
     end
   else
@@ -2877,7 +2850,7 @@ local function paintHealth(b, u)
     pcall(b.pbar.SetMinMaxValues, b.pbar, 0, mx or 1)
     pcall(b.pbar.SetValue, b.pbar, cur or 0)
   end
-  local dead = bool(try(UnitIsDeadOrGhost, u)) or (UnitIsConnected and not bool(try(UnitIsConnected, u)))
+  local dead = bool(try(UnitIsDeadOrGhost, u)) or (S.HAOffline(u))   -- r66: readable "no" only
   healthText(b, u, cur, mx, dead)
   return cur, mx
 end
@@ -2912,7 +2885,8 @@ local function knownByName(name)
   if not name then return nil end
   local id
   if C_Spell and C_Spell.GetSpellInfo then local t = try(C_Spell.GetSpellInfo, name); if type(t) == "table" and not isSecret(t.spellID) then id = t.spellID end end
-  if not id and GetSpellInfo then local _, _, _, _, _, _, x = try(GetSpellInfo, name); id = x end
+  -- r66: GetSpellInfo's 7th return is the id; try() hands back only 5, so a direct pcall
+  if not id and GetSpellInfo then local ok, _, _, _, _, _, _, x = pcall(GetSpellInfo, name); if ok and not isSecret(x) then id = x end end
   if id and knownID(id) then return id end
 end
 -- the cure buttons your class has right now: { { name, id, icon, types, typeList } }
@@ -2947,7 +2921,11 @@ S.HealAssistDispelButtonsList = dispelButtons
 S.HealAssistCureBase = function(c) return c.base end
 local function canCure(t) for _, btn in ipairs(dispelButtons()) do if btn.types[t] then return true end end return false end
 -- debuff types on a unit; nil when the game won't tell (in combat on Forever)
-local function readDebuffs(u)
+local readDebuffs
+do
+-- r66: one reader made once (r65 made a new closure for every aura read); a hidden aura is never indexed
+local function dispelOf(a) return a.dispelName end
+readDebuffs = function(u)
   local out = {}
   for i = 1, 40 do
     local t
@@ -2955,7 +2933,8 @@ local function readDebuffs(u)
       local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, u, i, "HARMFUL")
       if not ok then return nil end
       if a == nil then break end
-      local ok2, v = pcall(function() return a.dispelName end)
+      if isSecret(a) then return nil end
+      local ok2, v = pcall(dispelOf, a)
       if not ok2 or isSecret(v) then return nil end
       t = v
     elseif UnitDebuff then
@@ -2968,6 +2947,7 @@ local function readDebuffs(u)
     if type(t) == "string" and DCOLOR[t] then out[t] = true end
   end
   return out
+end
 end
 S.HealAssistReadDebuffs = readDebuffs
 
@@ -3005,12 +2985,20 @@ end
 -- size of the cure buttons and the room they take beside a frame (0 when off)
 -- buttons sit OUTSIDE the frame, stacked top to bottom, together as tall as the frame at most
 -- r60: returns the preset size (each button then takes its own editor size), the room the biggest one needs
-local function dispelRoom(b)
+-- r66: fh = the height of the frames being laid out (callers without a frame); with a frame: its own height
+-- (raid frames are smaller than l.h: the stack ran past a 24 px raid frame)
+local function dispelRoom(b, fh)
   local l = L()
   local list = (l.dispel ~= "off") and dispelButtons() or {}
   local n = #list
   if n == 0 then return 0, 0, 0 end
-  local h = l.h or 40
+  local h = tonumber(fh)
+  if not h and b then
+    local bh = b:GetHeight()
+    if type(bh) == "number" and not isSecret(bh) and bh > 0 then h = bh
+    elseif RAID.frame(b) then h = RAID.cfg().h end
+  end
+  h = h or l.h or 40
   local size = max(8, min(l.dispelSize or 16, floor((h - 2 * (n - 1)) / n)))
   local big = size
   for _, info in ipairs(list) do
@@ -3044,7 +3032,9 @@ function S.HealAssistDispelButtons(b)
     local ed = S.HAE.get(cid, b) or {}
     local sc = tonumber(ed.s) or 1
     local ox, oy = tonumber(ed.x) or 0, tonumber(ed.y) or 0
-    d:ClearAllPoints()
+    -- r66: the final spot / size / level / picture are worked out first; the game's layout calls (and the
+    -- corner re-cut) run only when one of them changed (r65 re-anchored every button on every pass)
+    local own, pt, rel, rp, x, y, lvl
     if mode == "edge" then
       -- r59 (user: "both the normal icons in this corner and light up the whole frame like it normally does
       -- in our frames"): the cure icons inside the bottom-right corner of their health bar, side by side
@@ -3052,23 +3042,34 @@ function S.HealAssistDispelButtons(b)
       local hh = hp:GetHeight()
       hh = (type(hh) == "number" and not isSecret(hh) and hh > 0) and hh or 30
       local cs = max(8, min(l.dispelSize or 16, floor(hh * 0.6)))
-      local own = max(6, floor(cs * sc + 0.5))
-      d:SetSize(own, own)
-      d:SetPoint("BOTTOMRIGHT", hp, "BOTTOMRIGHT", -2 - (i - 1) * (cs + 2) + ox, 2 + oy)
-      d:SetFrameLevel(max((hp.GetFrameLevel and hp:GetFrameLevel() or 0) + 12, b:GetFrameLevel() + 14))   -- above the rank areas
-      d.icon:Show(); d.edge:SetAlpha(1)
+      own = max(6, floor(cs * sc + 0.5))
+      -- r66: each icon steps left by the real widths of the ones before it (an editor size made them overlap)
+      if i == 1 then b.haEdgeX = 0 end
+      local ex = b.haEdgeX or 0
+      b.haEdgeX = ex + own + 2
+      pt, rel, rp, x, y = "BOTTOMRIGHT", hp, "BOTTOMRIGHT", -2 - ex + ox, 2 + oy
+      lvl = max((hp.GetFrameLevel and hp:GetFrameLevel() or 0) + 12, b:GetFrameLevel() + 14)   -- above the rank areas
     else
-      local own = max(6, floor(size * sc + 0.5))
-      d:SetSize(own, own)
-      local y = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height (the preset spot)
-      if l.dispel == "left" then d:SetPoint("TOPRIGHT", b, "LEFT", -2 + ox, y + oy)
-      else d:SetPoint("TOPLEFT", b, "RIGHT", 2 + ox, y + oy) end
-      d:SetFrameLevel(b:GetFrameLevel() + 14)
-      d.icon:Show(); d.edge:SetAlpha(1)
+      own = max(6, floor(size * sc + 0.5))
+      local yy = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height (the preset spot)
+      if l.dispel == "left" then pt, rel, rp, x, y = "TOPRIGHT", b, "LEFT", -2 + ox, yy + oy
+      else pt, rel, rp, x, y = "TOPLEFT", b, "RIGHT", 2 + ox, yy + oy end
+      lvl = b:GetFrameLevel() + 14
     end
+    local lay, rv = d.haLay, S.HARD.value()
+    if not lay or lay[1] ~= pt or lay[2] ~= rel or lay[3] ~= rp or lay[4] ~= x or lay[5] ~= y or lay[6] ~= own or lay[7] ~= lvl or lay[8] ~= info.icon or lay[9] ~= rv then
+      d:ClearAllPoints()
+      d:SetSize(own, own)
+      d:SetPoint(pt, rel, rp, x, y)
+      d:SetFrameLevel(lvl)
+      d.icon:SetTexture(info.icon)
+      S.HARD.reclip(d.icon); S.HARD.reclip(d.edge)
+      lay = lay or {}
+      lay[1], lay[2], lay[3], lay[4], lay[5], lay[6], lay[7], lay[8], lay[9] = pt, rel, rp, x, y, own, lvl, info.icon, rv
+      d.haLay = lay
+    end
+    d.icon:Show(); d.edge:SetAlpha(1)
     d.haEdgeMode = (mode == "edge") or nil
-    d.icon:SetTexture(info.icon)
-    S.HARD.reclip(d.icon); S.HARD.reclip(d.edge)
     d.haInfo, d.haTypes = info, info.types
     if not b.fakeIndex then
       if foreign then
@@ -3222,6 +3223,12 @@ local function makeFrameWatch(b)
   engine.built = (engine.built or 0) + 1
   return c, btn
 end
+-- r66: the frames whose debuff colour watcher is shown now (engine.built counts every one ever made)
+engine.washFrames = function()
+  local n = 0
+  for _, b in ipairs(kids or EMPTY_W) do if b.haWatch and b.haWatch:IsShown() then n = n + 1 end end
+  return n
+end
 -- glow on a cure button, only for the types it cures
 local function makeCureWatch(d, types)
   local c = newContainer(d)
@@ -3236,7 +3243,8 @@ local function makeCureWatch(d, types)
     glow:SetTexture(WHITE); glow:SetBlendMode("ADD"); glow:SetAlpha(0.55)
     btn:AddDispelTypeTexture(glow, { style = STYLE.PreserveAsset or 3, showWhenHarmful = true, customDispelColorMap = dispelColorMap(types) })
   end)
-  if not btn then return nil end
+  -- r66: refused once = for good (as the timer / debuff rows): r65 made a new container on every pass
+  if not btn then engine.cureFail, engine.cureWhy = true, engine.why; return nil end
   return c
 end
 -- frames waiting for aura data to be readable before their watchers can be set up
@@ -3285,7 +3293,14 @@ local function hotIDs()
     end
     local mine = false                       -- does my class have a heal over time (or a spell of my own)?
     for _, key in ipairs(myKeys) do if SPELLS[key] and (SPELLS[key].hot or SPELLS[key].custom or SPELLS[key].aura) then mine = true end end
-    hotCache.set, hotCache.n, hotCache.mine, hotCache.ver = set, n, mine, hotCache.ver + 1
+    -- r66: the version moves only when the id set itself changed (a refresh with the same spells used to
+    -- give every frame a new row each time: the settings window's OnShow, buildRanks, profile switches)
+    local list = {}
+    for id in pairs(set) do list[#list + 1] = id end
+    table.sort(list, function(a, z) return tostring(a) < tostring(z) end)
+    local key = table.concat(list, ",")
+    if key ~= hotCache.key then hotCache.key, hotCache.ver = key, hotCache.ver + 1 end
+    hotCache.set, hotCache.n, hotCache.mine = set, n, mine
   end
   return hotCache.set, hotCache.ver, hotCache.mine
 end
@@ -3429,6 +3444,7 @@ local function makeRow(b, gk, size, n, filter, pos, ids, dress, gap)
   if ok and late then ok, err = pcall(c.SetAuraGroupMaxFrameCount, c, gk, n) end
   if not ok then
     hotSwitch(c, false)
+    if c.haHolder then c.haHolder:Hide() end     -- r66: the holder of a refused row goes too
     return nil, tostring(err)
   end
   c.haHotN = n
@@ -3554,11 +3570,9 @@ local function watchHots(b, u, open)
   end
   local size, n, filter, pos = hotLook(b)
   local posK = (pos == "TOPLEFT") and (pos .. "+" .. RAID.roleSize(b)) or pos   -- moved over by a role icon
-  local sig = b.haHotsSig
-  if b.haHotsFor ~= size + n * 100 or b.haHotsF ~= filter or b.haHotsP ~= posK or b.haHotsC ~= count then
-    sig = size .. "|" .. n .. "|" .. filter .. "|" .. posK .. "|" .. count
-    b.haHotsFor, b.haHotsF, b.haHotsP, b.haHotsC = size + n * 100, filter, posK, count
-  end
+  -- r66: worked out on every call (as the debuff / Weakened Soul rows do): r65 kept the inputs before the
+  -- build, so a first try that had to wait (auras closed) never built the row afterwards
+  local sig = size .. "|" .. n .. "|" .. filter .. "|" .. posK .. "|" .. count
   b.haHotsBy = b.haHotsBy or {}
   if b.haHotsSig ~= sig then
     local c = b.haHotsBy[sig]
@@ -3571,6 +3585,7 @@ local function watchHots(b, u, open)
     if b.haHots and b.haHots ~= c then hotSwitch(b.haHots, false) end
     b.haHots, b.haHotsSig, b.haHotsUnit = c, sig, nil
   end
+  if not b.haHots then return end
   local fresh = false
   -- person first, then switch on / show (EllesmereUI shows last), then a full read
   if b.haHotsUnit ~= u then b.haHotsUnit = u; pcall(b.haHots.SetUnit, b.haHots, u); fresh = true end
@@ -3588,16 +3603,16 @@ function S.HealAssistAuraWatch(b)
   if not b or b.fakeIndex or combat() then return end
   local l = L()
   local u = b:GetAttribute("unit")
-  pcall(watchHots, b, u, auraOpen())
-  pcall(watchDebuffs, b, u, auraOpen())
-  pcall(watchSoul, b, u, auraOpen())
+  local open = auraOpen()                          -- r66: asked once per frame (was 4 times)
+  pcall(watchHots, b, u, open)
+  pcall(watchDebuffs, b, u, open)
+  pcall(watchSoul, b, u, open)
   local want = l.dispelEngine and (l.dispelColor or l.dispel ~= "off")
   if not want or engine.ok == false then
     if b.haWatch then b.haWatch:Hide() end
     for _, d in ipairs(b.haDispel or EMPTY_W) do if d.haWatch then d.haWatch:Hide() end end
     return
   end
-  local open = auraOpen()
   if not b.haWatch then
     if not open then waitFor(b) return end
     b.haWatch = makeFrameWatch(b)
@@ -3642,8 +3657,14 @@ function S.HealAssistCureWatch(b, u, open)
   for _, d in ipairs(b.haDispel or EMPTY_W) do
     if want and d:IsShown() and d.haTypes then
       local sig = d.haInfo and d.haInfo.typeList or ""
-      if d.haWatch and d.haWatchSig ~= sig then d.haWatch:Hide(); d.haWatch = nil; d.haWatchUnit = nil end
-      if not d.haWatch then
+      if d.haWatch and d.haWatchSig ~= sig then
+        -- r66: the old watch is let go of properly (no person, switched off), not just hidden
+        local old = d.haWatch
+        pcall(old.SetUnit, old, nil)
+        if old.SetEnabled then pcall(old.SetEnabled, old, false) end
+        old:Hide(); d.haWatch = nil; d.haWatchUnit = nil
+      end
+      if not d.haWatch and not engine.cureFail then
         if open then d.haWatch = makeCureWatch(d, d.haTypes); d.haWatchSig = sig elseif not b.haForeign then waitFor(b) end
       end
       if d.haWatch then
@@ -3865,6 +3886,7 @@ local function paint(b)
   local u = b:GetAttribute("unit")
   if not u or not exists(u) then return end
   local l = L()
+  b.haLetters = RAID.frame(b) and RAID.cfg().badges and true or nil   -- r66: before the health text is placed (it reads it)
   paintHealth(b, u)
   local r, g, bl = 0.3, 0.85, 0.4
   if l.classColor then r, g, bl = classRGB(u) end
@@ -3875,7 +3897,7 @@ local function paint(b)
   if raidOn then nm = RAID.name(nm) end
   if not pcall(b.name.SetText, b.name, nm or "") then b.name:SetText("") end
   pcall(RAID.paintRole, b, RAID.role(u), u)
-  local dead, ghost, off = bool(try(UnitIsDead, u)), bool(try(UnitIsGhost, u)), UnitIsConnected and not bool(try(UnitIsConnected, u))
+  local dead, ghost, off = bool(try(UnitIsDead, u)), bool(try(UnitIsGhost, u)), S.HAOffline(u)   -- r66: a hidden answer isn't "Offline"
   local st = off and "Offline" or ghost and "Ghost" or dead and "Dead" or nil
   b.status:SetText(st or "")
   b.tgt:SetShown(same(u, "target"))
@@ -3892,23 +3914,10 @@ local function paint(b)
   local fight = combat()
   b.haLetters = raidOn and RAID.cfg().badges and true or nil
   if b.haLetters then
-    b.badge:Hide(); b.badgeBg:Hide(); b.haBadgeHC = nil
+    b.badge:Hide(); b.badgeBg:Hide()
     paintBadges(b, u, key, not st)
     return
   end
-  -- health hidden: the game turns health into the rank number for the badge (live, also in combat)
-  if l.badge and key and not st and healthHidden(u) and not (fight and l.combatBadge and curveState.ok ~= false) then
-    local v = hcValue(u, key, "rank")
-    local txt = v ~= nil and (fmt("R%d", v) or fmt("R%.0f", v)) or nil
-    if txt ~= nil and pcall(b.badge.SetText, b.badge, txt) then
-      b.badge:SetTextColor(1, 0.82, 0); b.badge:Show(); b.badgeBg:Show()
-      pcall(S.HARD.fit, b.badgeBg)
-      for _, fs in ipairs(b.cbadges) do fs:Hide() end
-      b.haBadgeHC = true
-      return
-    end
-  end
-  b.haBadgeHC = nil
   b.badge:SetShown(l.badge and not fight and not st and b.haBadgeText ~= nil)
   b.badgeBg:SetShown(b.badge:IsShown())
   if b.badge:IsShown() then pcall(S.HARD.fit, b.badgeBg) end
@@ -3952,7 +3961,6 @@ paintBadges = function(b, u, key, show)
   end
 end
 
-local function eachKid(fn) for _, b in ipairs(kids) do if b:IsVisible() then fn(b) end end end
 -- unit token -> frame, for instant health updates between ticks
 local byUnit = {}
 local function mapUnits()
@@ -4036,9 +4044,11 @@ local function dimsFor(k)
   if r.when == "always" or (r.when ~= "never" and k ~= "5") then return r.w, r.h, r.perCol, r.spacing, "cols" end
   return l.w, l.h, l.perCol, l.spacing, l.orient
 end
+-- r66: frame size / shape of the raid group blocks right now (in a party: the 10 layout's, where they wait)
+function G.dims() local k = G.sizeKey(); return dimsFor(k == "5" and "10" or k) end
 local function blockWH(k, n)
   local fw, fh, per, sp, orient = dimsFor(k)
-  local room = select(2, dispelRoom())
+  local room = select(2, dispelRoom(nil, fh))
   per = max(1, per or 5)
   local a, b = min(n, per), ceil(n / per)
   if orient == "rows" then return a * (fw + sp + room) - sp, b * fh + (b - 1) * sp end
@@ -4097,6 +4107,7 @@ local INIT = [[
     self:SetWidth(h:GetAttribute("haW") or 92)
     self:SetHeight(h:GetAttribute("haH") or 40)
   ]]
+G.INIT = INIT
 function G.collect()
   for g = 1, 8 do
     local h = G.heads[g]
@@ -4206,8 +4217,9 @@ function G.apply()
     else anchor:SetPoint("LEFT", UIParent, "LEFT", 260, 80) end
   end
   setSort(header, true)
-  local fw, fh, per, sp, orient = RAID.dims()
-  local room = select(2, dispelRoom())
+  -- r66: the group blocks are sized like the layout they wait at (the 10 one in a party), not the party look
+  local fw, fh, per, sp, orient = G.dims()
+  local room = select(2, dispelRoom(nil, fh))
   per = max(1, per or 5)
   for g = 1, 8 do
     local a, h = G.anchors[g], G.heads[g]
@@ -4215,16 +4227,17 @@ function G.apply()
       -- in a party the group blocks wait at the 10 layout's spots: joining a raid in combat shows them there
       place(a, k == "5" and "10" or k, "g" .. g)
       setSort(h, false)
-      h:SetAttribute("haW", fw); h:SetAttribute("haH", fh)
+      -- r66: through setAttr (compare first): every write to a shown header re-sorts it, changed or not
+      setAttr(h, "haW", fw); setAttr(h, "haH", fh)
       if orient == "rows" then
-        h:SetAttribute("point", "LEFT"); h:SetAttribute("xOffset", sp + room); h:SetAttribute("yOffset", 0)
-        h:SetAttribute("columnAnchorPoint", "TOP"); h:SetAttribute("columnSpacing", sp)
+        setAttr(h, "point", "LEFT"); setAttr(h, "xOffset", sp + room); setAttr(h, "yOffset", 0)
+        setAttr(h, "columnAnchorPoint", "TOP"); setAttr(h, "columnSpacing", sp)
       else
-        h:SetAttribute("point", "TOP"); h:SetAttribute("xOffset", 0); h:SetAttribute("yOffset", -sp)
-        h:SetAttribute("columnAnchorPoint", "LEFT"); h:SetAttribute("columnSpacing", sp + room)
+        setAttr(h, "point", "TOP"); setAttr(h, "xOffset", 0); setAttr(h, "yOffset", -sp)
+        setAttr(h, "columnAnchorPoint", "LEFT"); setAttr(h, "columnSpacing", sp + room)
       end
-      h:SetAttribute("unitsPerColumn", per)
-      h:SetAttribute("maxColumns", ceil(5 / per))
+      setAttr(h, "unitsPerColumn", per)
+      setAttr(h, "maxColumns", ceil(5 / per))
     end
   end
   G.vis()
@@ -4328,7 +4341,7 @@ end
 LM.paint = paintMovers
 local function slots(m, k, n)
   local fw, fh, per, sp, orient = dimsFor(k)
-  local room = select(2, dispelRoom())
+  local room = select(2, dispelRoom(nil, fh))
   per = max(1, per or 5)
   for i = 1, max(n, #m.slots) do
     local t = m.slots[i]
@@ -4582,48 +4595,54 @@ local function applyLayout()
   RAID.lastOn = RAID.on()
   RAID.applied = RAID.lastOn
   local fw, fh, perCol, spacing, orient = RAID.dims()      -- raid mode: smaller frames in group columns
+  local gw, gh = S.HAG.dims()                              -- r66: raid group blocks (also while in a party)
   anchor:SetScale(l.scale or 1)
   for _, b in ipairs(kids) do
-    if b == S.HealAssistSelfBtn then b:SetSize(l.w, l.h) else b:SetSize(fw, fh) end
+    if b == S.HealAssistSelfBtn then b:SetSize(l.w, l.h)
+    elseif b.haIndex and b.haIndex >= 43 and b.haIndex <= 82 then b:SetSize(gw, gh)
+    else b:SetSize(fw, fh) end
     b.haMarkSig = nil; b.haZonePre = nil
     RAID.wrap(b)
   end
-  header:SetAttribute("haW", fw); header:SetAttribute("haH", fh)
+  -- r66: through setAttr (compare first): each write to the shown header re-sorted it, changed or not
+  setAttr(header, "haW", fw); setAttr(header, "haH", fh)
   if orient == "rows" then
-    header:SetAttribute("point", "LEFT"); header:SetAttribute("xOffset", spacing + select(2, dispelRoom())); header:SetAttribute("yOffset", 0)
-    header:SetAttribute("columnAnchorPoint", "TOP")
+    setAttr(header, "point", "LEFT"); setAttr(header, "xOffset", spacing + select(2, dispelRoom(nil, fh))); setAttr(header, "yOffset", 0)
+    setAttr(header, "columnAnchorPoint", "TOP")
   else
-    header:SetAttribute("point", "TOP"); header:SetAttribute("xOffset", 0); header:SetAttribute("yOffset", -spacing)
-    header:SetAttribute("columnAnchorPoint", "LEFT")
+    setAttr(header, "point", "TOP"); setAttr(header, "xOffset", 0); setAttr(header, "yOffset", -spacing)
+    setAttr(header, "columnAnchorPoint", "LEFT")
   end
-  header:SetAttribute("columnSpacing", spacing + (orient == "rows" and 0 or select(2, dispelRoom())))
+  setAttr(header, "columnSpacing", spacing + (orient == "rows" and 0 or select(2, dispelRoom(nil, fh))))
   if S.HealAssistSelfBtn then
-    local room = select(2, dispelRoom())
+    local room = select(2, dispelRoom(nil, l.h))      -- (the self frame has the party look)
     S.HealAssistSelfBtn:ClearAllPoints()
     S.HealAssistSelfBtn:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -10 - room - ((l.dispel == "left") and room or 0), 0)
   end
-  header:SetAttribute("unitsPerColumn", perCol)
-  header:SetAttribute("maxColumns", ceil(40 / max(1, perCol)))
+  setAttr(header, "unitsPerColumn", perCol)
+  setAttr(header, "maxColumns", ceil(40 / max(1, perCol)))
   RAID.layoutMag()
-  header:SetAttribute("showSolo", l.solo and true or false)
+  setAttr(header, "showSolo", l.solo and true or false)
   S.HAG.apply()                      -- r51: spot per group size, raid group blocks, sorting, show / hide / fade
   if test.on then placeTest() end
-  anchor.handle:SetShown(false)      -- r51: moving is layout mode now (CMD layout / Frames tab)
-  liveHandlerAttrs()
   for _, b in ipairs(kids) do updateClicks(b) end
   if S.HAG.LM.on then S.HAG.LM.refresh() end   -- sizes / scale / sort changed while layout mode is open
   -- r55: frame sizes changed: corners again. r65: only when a size, the scale or the roundness really changed
   -- (every texture of every frame: it made druids' form changes lag, they re-ran this each time)
-  local rsig = table.concat({ fw, fh, l.w, l.h, l.scale or 1, tostring(RAID.lastOn), select(2, dispelRoom()), tostring(S.HARD.value and S.HARD.value()), tostring(test.on and test.size) }, "|")
+  local rsig = table.concat({ fw, fh, l.w, l.h, l.scale or 1, tostring(RAID.lastOn), select(2, dispelRoom(nil, fh)), gw, gh, tostring(S.HARD.value and S.HARD.value()), tostring(test.on and test.size) }, "|")
   if rsig ~= S.HARDSig then S.HARDSig = rsig; pcall(S.HARD.all) end
   if S.HAE.win.on then pcall(S.HAE.win.paint) end
 end
 S.HealAssistLayout = applyLayout
-
-local function savePos()
-  local p, _, rp, x, y = anchor:GetPoint()
-  L().at = { p, rp, x, y }
+-- r66 (user-approved): the Frames tab's size sliders: the setting (and the slider) move at once, the frames
+-- are laid out 0.3 s after the last move (each step redid every frame; it stuttered in raids). after = run then too
+function S.HALaySoon(after)
+  S.HALayTok = (S.HALayTok or 0) + 1
+  local tok = S.HALayTok
+  local function run() if tok == S.HALayTok then applyLayout(); if after then after() end end end
+  if C_Timer and C_Timer.After then C_Timer.After(0.3, run) else run() end
 end
+
 ---------------------------------------------------------------------------
 -- r52 (experimental): HealAssist's clicks and rank zones on other addons' raid frames - EllesmereUI's
 -- (user: "build 3 as experimental, is there anyway we can draw the ranks").
@@ -4685,7 +4704,7 @@ end
 local function prep(f)
   if f.haForeignPrep then return end
   f.haForeignPrep = true
-  f.haA = f.haA or {}; f.haLabel = f.haLabel or {}
+  f.haLabel = f.haLabel or {}
   f.haZones = f.haZones or {}
   local hp = f.Health or f.health or f.HealthBar or f.healthBar
   if type(hp) ~= "table" or type(hp.GetWidth) ~= "function" then hp = f end
@@ -4720,8 +4739,12 @@ local function unbind(f)
   for k in pairs(o) do if f:GetAttribute(k) ~= mine[k] then ours = false break end end
   if ours then for k, v in pairs(o) do setAttr(f, k, v or nil) end end
   f.haMine = nil
-  for i = 1, 5 do setAttr(f, "ha-key" .. i, nil) end
-  setAttr(f, "ha-res", nil); setAttr(f, "ha-raid", nil); setAttr(f, "ha-blind", nil)
+  for i = 1, 5 do
+    setAttr(f, "ha-key" .. i, nil)
+    -- r66: our hover-key clicks go too (left on their frame before); one that was theirs first was put back above
+    for _, k in ipairs({ "type-hakey" .. i, "spell-hakey" .. i, "macrotext-hakey" .. i }) do if o[k] == nil then setAttr(f, k, nil) end end
+  end
+  setAttr(f, "ha-res", nil); setAttr(f, "ha-raid", nil)
   -- the revive snippet's saved clicks: left there, it would put our heal back on their next click
   f:SetAttribute("ha-deadclick", nil)
   for _, mod in ipairs(MODS) do
@@ -4761,6 +4784,8 @@ function X.lost()
   for i, f in ipairs(X.list) do all[i] = f end
   for _, f in ipairs(all) do pcall(unbind, f) end
   X.installed, X.proxy = false, nil
+  if X.ticker and X.ticker.Cancel then X.ticker:Cancel() end   -- r66: (install makes a new one)
+  X.ticker = nil
   L().eui = false
   S:Print("HealAssist: another addon took over click-casting on those frames (EllesmereUI's own click-casting?) - HealAssist's clicks are off there now.")
   if S.RefreshHealAssist then pcall(S.RefreshHealAssist, S) end      -- the Frames tab's tick box follows
@@ -4792,8 +4817,9 @@ function X.tick()
   local key = primaryKey()
   for _, f in ipairs(X.list) do
     if f:IsVisible() then
+      local w0 = f.haWrites
       pcall(updateClicks, f)
-      remember(f)
+      if f.haWrites ~= w0 or not f.haMine then remember(f) end   -- r66: only after a write of ours (60 reads a frame)
       wrapAll(f)
       pcall(layoutMarks, f, key)
     end
@@ -4845,6 +4871,8 @@ function X.uninstall()
   for f in pairs(X.known) do plain[f] = true end
   _G.ClickCastFrames = plain
   X.installed, X.proxy = false, nil
+  if X.ticker and X.ticker.Cancel then X.ticker:Cancel() end   -- r66: (install makes a new one)
+  X.ticker = nil
   return true
 end
 -- the setting (Frames tab / login)
@@ -4902,15 +4930,40 @@ S.HANoteErr = function(b, err)
   table.insert(h.errs, 1, { msg = err, n = 1, rev = REV, frame = b and b.GetName and b:GetName() or "?", unit = (type(u) == "string" and not isSecret(u)) and u or "?",
     combat = combat() and true or false, at = date and date("%Y-%m-%d %H:%M:%S") or nil })
   while #h.errs > 10 do table.remove(h.errs) end
-  S:Print("HealAssist: a frame couldn't be drawn (" .. err .. "). The others carry on - please tell Claude (it's saved at your next /reload).")
+  -- r66: at most 3 of these in chat a session (an error storm flooded it); every one is still saved
+  S.HAErrSaid = (S.HAErrSaid or 0) + 1
+  if S.HAErrSaid <= 3 then
+    S:Print("HealAssist: a frame couldn't be drawn (" .. err .. "). The others carry on - please tell Claude (it's saved at your next /reload).")
+  elseif S.HAErrSaid == 4 then
+    S:Print("HealAssist: more errors were saved (not said in chat any more this session).")
+  end
   if S.report then S.report(err) end
 end
+-- r66: every frame's clicks on its own (one that errors doesn't stop the others; the error is saved)
+function S.HAClickAll(forCombat)
+  local note = S.HANoteErr
+  for _, b in ipairs(kids) do
+    local ok, err = pcall(updateClicks, b, forCombat)
+    if not ok then pcall(note, b, err) end
+  end
+end
+-- r66: a step that may fail without stopping the ones after it (the error is saved)
+function S.HASafe(fn, ...)
+  local ok, err = pcall(fn, ...)
+  if not ok then pcall(S.HANoteErr, nil, err) end
+  return ok
+end
 local function tick()
-  if testTickRef then testTickRef() end
+  if testTickRef then
+    local ok, err = pcall(testTickRef)              -- r66: a bad test frame can't stop the real frames' paint
+    if not ok then pcall(S.HANoteErr, nil, err) end
+  end
   if S.HealAssistReachTick then pcall(S.HealAssistReachTick) end      -- display only: never stops the paint
   if header then S.HAG.labels() end
   pcall(S.HARD.watch)                                -- r55: CollectiveUI's roundness can change while playing
-  if not header or not (header:IsVisible() or S.HAG.anyVisible()) then return end
+  -- r66: the self TEST frame alone (header hidden, e.g. test mode) is painted too
+  local me = S.HealAssistSelfBtn
+  if not header or not (header:IsVisible() or S.HAG.anyVisible() or (me and me:IsVisible())) then return end
   local fight = combat()
   tickN = tickN + 1
   mapUnits()
@@ -4983,7 +5036,6 @@ local function badgeFor(key, r)
 end
 
 placeTest = function()
-  local l = L()
   local fw, fh, perCol, spacing, orient = RAID.dims(test.size >= 10)
   for i, b in ipairs(test.frames) do
     b:SetSize(fw, fh); b.haMarkSig = nil
@@ -4992,7 +5044,7 @@ placeTest = function()
       local k = i - 1
       local col, row = floor(k / max(1, perCol)), k % max(1, perCol)
       local x, y
-      local room = select(2, dispelRoom())
+      local room = select(2, dispelRoom(nil, fh))
       if orient == "rows" then x, y = row * (fw + spacing + room), -col * (fh + spacing)
       else x, y = col * (fw + spacing + room), -row * (fh + spacing) end
       b:SetPoint("TOPLEFT", anchor, "TOPLEFT", x, y)
@@ -5016,7 +5068,9 @@ local function paintTest(b, i)
   -- the last one shows out of range, the one before it out of line of sight (r53)
   S.HALOS.test(b, (i == test.size and test.size > 3) and "oor" or (i == test.size - 1 and test.size > 4) and "los" or nil)
   healthText(b, nil, d.hp, d.max, false)
-  local raidT = RAID.on(test.size >= 10)
+  -- r66: the editor's preview takes the look of the size being edited (not the test group's size)
+  local raidT
+  if b.haPreview then raidT = RAID.frame(b) else raidT = RAID.on(test.size >= 10) end
   layoutMarks(b, (not raidT) and primaryKey() or nil)
   local key, rk = fakeResolve(i)
   local t = badgeFor(key, rk)
@@ -5232,7 +5286,6 @@ local function pick()
 end
 local function choose(id)
   EW.sel = id
-  local f = EW.f
   local box = EW.box
   box:ClearAllPoints(); box:Hide()
   if id then
@@ -5267,8 +5320,8 @@ function EW.commit()
   wipe(EW.wait)
   if S.RefreshHealAssist then pcall(S.RefreshHealAssist, S) end
 end
-function EW.soon(k, v)
-  local id = EW.sel
+function EW.soon(k, v, forId)
+  local id = forId or EW.sel                       -- r66: forId = the part the colour picker was opened for
   if not id then return end
   E.set(id, k, v, true); EW.wait[id] = true
   paintPreview(); choose(id); EW.hintSize()
@@ -5282,6 +5335,10 @@ local function build()
   EW.f = f
   f:SetScript("OnHide", function()
     EW.on = false
+    -- r66 (user-approved): the colour picker the editor opened closes with it (it stayed open into fights)
+    local cp = ColorPickerFrame
+    if EW.pickFn and cp and cp.IsShown and cp:IsShown() and (cp.swatchFunc == nil or cp.swatchFunc == EW.pickFn) then pcall(cp.Hide, cp) end
+    EW.pickFn = nil
     local d = EW.drag
     EW.drag = nil
     if d and d.moved then EW.wait[d.id] = true end     -- a drag cut short still reaches the real frames
@@ -5394,13 +5451,24 @@ local function build()
     local was = type(v.col) == "table" and { v.col[1], v.col[2], v.col[3] } or nil    -- (nil: the part's own colour)
     local c = was or { 1, 1, 1 }
     local id = EW.sel
+    -- r66: the preview follows the picker at once, the real frames 0.3 s after it stops (as the sliders)
     local function got()
       local r, g, b2 = ColorPickerFrame:GetColorRGB()
-      E.set(id, "col", { floor(r * 1000 + 0.5) / 1000, floor(g * 1000 + 0.5) / 1000, floor(b2 * 1000 + 0.5) / 1000 }); after()
+      local nc = { floor(r * 1000 + 0.5) / 1000, floor(g * 1000 + 0.5) / 1000, floor(b2 * 1000 + 0.5) / 1000 }
+      -- (12.x fires this once when the picker opens: the starting colour is no change - a part on its own colour keeps it)
+      if nc[1] == floor(c[1] * 1000 + 0.5) / 1000 and nc[2] == floor(c[2] * 1000 + 0.5) / 1000 and nc[3] == floor(c[3] * 1000 + 0.5) / 1000 then
+        EW.soon("col", was, id); return
+      end
+      EW.soon("col", nc, id)
     end
     if ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow then
+      EW.pickFn = got
+      if not EW.pickHooked and ColorPickerFrame.HookScript then   -- (closed by any means: not ours any more)
+        EW.pickHooked = true
+        pcall(ColorPickerFrame.HookScript, ColorPickerFrame, "OnHide", function() EW.pickFn = nil end)
+      end
       pcall(ColorPickerFrame.SetupColorPickerAndShow, ColorPickerFrame, { r = c[1], g = c[2], b = c[3], hasOpacity = false, swatchFunc = got,
-        cancelFunc = function() E.set(id, "col", was); after() end })
+        cancelFunc = function() EW.soon("col", was, id) end })
     end
   end)
   side.col:SetPoint("TOPLEFT", 0, y)
@@ -5451,6 +5519,7 @@ local function build()
   for _, e in ipairs(E.SIZES) do szo[#szo + 1] = { value = e[1], text = e[2] } end
   EW.size = UI:Dropdown(f, 140, szo, "5", function(v)
     E.pvKey = v
+    EW.reapply()                                   -- r66: the preview's parts take that size's changes (as setKind)
     EW.hintSize(); paintPreview(); choose(EW.sel)
   end)
   EW.size:SetPoint("LEFT", szl, "RIGHT", 8, 0)
@@ -5532,9 +5601,12 @@ end
 
 function S.HealAssistTestOn() return test.on end
 function S.HealAssistTest(on, size)
-  if on and combat() then S:Print("HealAssist: test mode works out of combat only.") return end
-  if size then test.size = size end
+  -- r66: what the toggle means is worked out first (every button passes nil): test frames made in a fight
+  -- lay plain buttons over the real frames and eat heals
   if on == nil then on = not test.on end
+  if on and combat() then S:Print("HealAssist: test mode works out of combat only.") return end
+  if on and classMode() == "off" then S.HAOffLine() return end   -- r66: nothing to cast: no frames, the usual line
+  if size then test.size = size end
   if on and not anchor then buildFrames() end
   if not anchor then return end
   test.on = on and true or false
@@ -5553,32 +5625,20 @@ S.HealAssistTestTick = testTick
 testTickRef = testTick
 
 buildFrames = function()
-  if anchor then return end
+  if anchor or combat() then return end            -- r66: never a half-made secure header in a fight
   anchor = CreateFrame("Frame", "CC_HealAssistAnchor", UIParent)
   anchor:SetSize(20, 20); anchor:SetClampedToScreen(true); anchor:SetMovable(true)
   local at = L().at
   if type(at) == "table" and at[1] then anchor:SetPoint(at[1], UIParent, at[2] or at[1], at[3] or 0, at[4] or 0)
   else anchor:SetPoint("LEFT", UIParent, "LEFT", 260, 80) end
-  local h = CreateFrame("Frame", nil, anchor, BACKDROP_T)
-  h:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 2); h:SetSize(170, 18)
-  if h.SetBackdrop then h:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 }); h:SetBackdropColor(0, 0, 0, 0.8); h:SetBackdropBorderColor(C(UI:Theme().gold)) end
-  h.t = UI:Text(h, "HealAssist - drag to move", "small", "CENTER"); h.t:SetPoint("CENTER")
-  h:EnableMouse(true); h:RegisterForDrag("LeftButton")
-  h:SetScript("OnDragStart", function() if not combat() then anchor:StartMoving() end end)
-  h:SetScript("OnDragStop", function() anchor:StopMovingOrSizing(); savePos() end)
-  anchor.handle = h
-  anchor:SetSize(20, 20)
+  -- (r66: the old drag bar, hidden since r51's layout mode, is gone)
 
   secure = S.HealAssistSecureFrame or CreateFrame("Frame", "CC_HealAssistSecure", UIParent, "SecureHandlerBaseTemplate")   -- r52: may exist already (EllesmereUI frames)
   S.HealAssistSecureFrame = secure
   header = CreateFrame("Frame", "CC_HealAssistGroup", anchor, "SecureGroupHeaderTemplate")
   header:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
   header:SetAttribute("template", "SecureUnitButtonTemplate")
-  header:SetAttribute("initialConfigFunction", [[
-    local h = self:GetParent()
-    self:SetWidth(h:GetAttribute("haW") or 92)
-    self:SetHeight(h:GetAttribute("haH") or 40)
-  ]])
+  header:SetAttribute("initialConfigFunction", S.HAG.INIT)   -- r66: the one size snippet (the group blocks' too)
   header:SetAttribute("showRaid", true)
   header:SetAttribute("showParty", true)
   header:SetAttribute("showPlayer", true)
@@ -5627,17 +5687,21 @@ buildFrames = function()
   applyLayout()
 end
 S.HealAssistBuildFrames = function() buildFrames() end
+-- r66: said instead of making frames for a class with nothing to cast (test / "on" / profile switch)
+function S.HAOffLine()
+  S:Print("HealAssist is off on this character: your class has no heals or cures. (Add a spell with " .. CMD .. " spells to use it anyway.)")
+end
 
 ---------------------------------------------------------------------------
 -- r48: group-heal reach (user: "anyone that could be hit to glow so I can find a target within
 -- range of everyone I'm trying to heal"). Hold Shift over a frame: every frame your group heal
 -- COULD reach from that person glows green - display only, so it works in combat.
 --   Chain Heal: up to 2 jumps of `reachCH` yards (bright = first jump, dim = second jump only)
---   Wild Growth: everyone within `reachWG` yards of that person
---   Prayer of Healing: your party group within 30 yards of you (the hovered person doesn't matter)
--- Chain Heal / Wild Growth need the people's positions: the game gives them in the open world
--- only (inside dungeons and raids UnitPosition is empty - EverArrow's probe saw it in Blackrock
--- Spire), so there the hovered frame says so. Prayer of Healing works everywhere (range to you).
+--   r66 (user-approved, WoW Forever's tooltips): Wild Growth and Prayer of Healing heal the target and
+--   THEIR party: the hovered person's party (raid: their group) within `reachWG` (43.5) / 40 yards of them
+-- Positions: the game gives them in the open world only (inside dungeons and raids UnitPosition is
+-- empty - EverArrow's probe saw it in Blackrock Spire). Without them Chain Heal / Wild Growth say so on
+-- the hovered frame; Prayer of Healing then lights their party members in your healing range.
 ---------------------------------------------------------------------------
 do
 local REACH = { hover = nil, any = false }
@@ -5663,7 +5727,7 @@ end
 local function reachAlive(b)
   if b.fakeIndex then return true end
   local u = b:GetAttribute("unit")
-  return u and exists(u) and not bool(try(UnitIsDeadOrGhost, u)) and not (UnitIsConnected and not bool(try(UnitIsConnected, u)))
+  return u and exists(u) and not bool(try(UnitIsDeadOrGhost, u)) and not (S.HAOffline(u))
 end
 -- party group of a unit: a raid token's index reads it straight (no roster walk per frame)
 local function grpOf(u)
@@ -5674,24 +5738,23 @@ local function grpOf(u)
   end
   return subgroupOf(u)
 end
--- in Prayer of Healing's reach of you: your party group, within 30 yards
-local function pohOk(b, myGrp)
-  if b.fakeIndex then
-    if ceil(b.fakeIndex / 5) ~= 1 then return false end
-    local me = test.frames[2]
-    if not me or b == me then return true end
-    local x1, y1 = reachPos(b); local x2, y2 = reachPos(me)
-    return (x1 - x2) ^ 2 + (y1 - y2) ^ 2 <= 900
-  end
+-- r66: the party group of a frame's person (test frames: 5 to a group); outside a raid everyone is one party
+local function partyOf(b)
+  if b.fakeIndex then return ceil(b.fakeIndex / 5) end
   local u = b:GetAttribute("unit")
-  if not u then return false end
-  if same(u, "player") then return true end
-  if grpOf(u) ~= myGrp then return false end
-  if UnitDistanceSquared then
-    local d2, checked = try(UnitDistanceSquared, u)
-    if not sec(d2, checked) and checked and type(d2) == "number" then return d2 <= 900 end
-  end
-  return inMyRange(u)            -- no distance here: the game's healing range (about 40 yards)
+  if not u then return nil end
+  return grpOf(u)
+end
+-- r66: in the reach of a party heal cast on `center`: same party, within R yards of them. Positions where the
+-- game gives them; without: Prayer of Healing falls back to your healing range (as it did), Wild Growth to nothing
+local function partyReach(b, center, grp, cx, cy, ci, R2, fallback)
+  if b == center then return true end
+  if partyOf(b) ~= grp then return false end
+  local x, y, i = reachPos(b)
+  if cx and x then return i == ci and (x - cx) ^ 2 + (y - cy) ^ 2 <= R2 end
+  if not fallback or b.fakeIndex then return false end
+  local u = b:GetAttribute("unit")
+  return u and inMyRange(u) or false
 end
 local function glowOf(b)
   local g = b.haReach
@@ -5745,9 +5808,11 @@ local function reachClear()
   REACH.any = false
 end
 function S.HealAssistReachTick()
-  local key = L().reach and S.HealAssistReachKey()
+  -- r66: the cheap tests (hover, Shift) first; the spell key (a spellbook look-up) only when they pass
   local hov = REACH.hover
-  if not key or not hov or not hov:IsVisible() or not (IsShiftKeyDown and IsShiftKeyDown()) then reachClear() return end
+  if not hov or not (IsShiftKeyDown and IsShiftKeyDown()) or not hov:IsVisible() then reachClear() return end
+  local key = L().reach and S.HealAssistReachKey()
+  if not key then reachClear() return end
   -- the magnifier stands for the frame of the same person
   local frames = reachFrames()
   local center = hov
@@ -5759,9 +5824,18 @@ function S.HealAssistReachTick()
   end
   local lvl = {}
   local note
-  if key == "POH" then
-    local myGrp = test.on and 1 or subgroupOf("player")          -- once per update, not per frame
-    for _, b in ipairs(frames) do if reachAlive(b) and pohOk(b, myGrp) then lvl[b] = 1 end end
+  if key == "POH" or key == "WG" then
+    -- r66: the target's party (raid: their group) within 40 yd (PoH) / reachWG (WG) of the target
+    local grp = partyOf(center)
+    local cx, cy, ci = reachPos(center)
+    local R = key == "POH" and 40 or (tonumber(L().reachWG) or 43.5)
+    if not cx and key == "WG" then
+      note = "|cffffd100no positions here|r"          -- dungeon / raid: the game hides where people stand
+    elseif grp then
+      for _, b in ipairs(frames) do
+        if reachAlive(b) and partyReach(b, center, grp, cx, cy, ci, R * R, key == "POH") then lvl[b] = 1 end
+      end
+    end
   else
     local cx, cy, ci = reachPos(center)
     if not cx then
@@ -5832,12 +5906,6 @@ function S.HealAssistTooltip(b)
       GameTooltip:AddDoubleLine(bindLabel(mod, btn), label .. extra, 0.9, 0.8, 0.5, 1, 1, 1)
     end
   end end
-  local last = b:GetAttribute("ha-last")
-  if last ~= nil then
-    local m = b:GetAttribute("ha-lastm")
-    local txt = (type(m) == "number" and not isSecret(m)) and string.format("%s at %d%% missing", tostring(last), floor(m * 100 + 0.5)) or tostring(last)
-    pcall(GameTooltip.AddLine, GameTooltip, "Last combat click: " .. txt, 0.6, 0.9, 0.6)
-  end
   GameTooltip:Show()
 end
 
@@ -5879,9 +5947,8 @@ local function logClick(b, button, mod, n)
   local e = {
     t = date and date("%H:%M:%S") or "", frame = b:GetName() or ("#" .. tostring(b.haIndex)), unit = tostring(u), btn = mod .. n,
     combat = combat() and true or false, type = raw(b:GetAttribute(mod .. "type" .. n)), spell = raw(b:GetAttribute(mod .. "spell" .. n)),
-    kind = raw(b:GetAttribute("ha-k-" .. mod .. n)), blind = raw(b:GetAttribute("ha-blind")), last = raw(b:GetAttribute("ha-last")),
-    lastm = raw(b:GetAttribute("ha-lastm")), castBy = L().castBy, live = CL().live and true or false, broken = S.HealAssistLiveBroken,
-    hcOK = raw(hc.attrOK), hcBadge = b.haBadgeHC and true or false, badge = raw(b.badge and b.badge:GetText()), curveScale = curveState.scale,
+    castBy = L().castBy, broken = S.HealAssistLiveBroken,   -- r66: the old live-rank fields are gone
+    badge = raw(b.badge and b.badge:GetText()), curveScale = curveState.scale,
   }
   if u then
     e.hp = raw(try(UnitHealth, u)); e.hpmax = raw(try(UnitHealthMax, u))
@@ -5906,22 +5973,7 @@ function S.HealAssistNoteClick(b, button)
   if (IsShiftKeyDown() and 1 or 0) + (IsControlKeyDown() and 1 or 0) + (IsAltKeyDown() and 1 or 0) > 1 then return end
   if b:GetAttribute(mod .. "type" .. n) ~= "spell" then return end
   local v = b:GetAttribute(mod .. "spell" .. n)
-  if isSecret(v) then
-    -- a spell ID picked by the game from health: make sure the game really casts from it
-    local myClick = GetTime()
-    hc.pending = myClick
-    if C_Timer then C_Timer.After(1.2, function()
-      if hc.pending ~= myClick then return end
-      hc.pending = nil
-      hc.misses = hc.misses + 1
-      if hc.misses >= 2 and hc.attrOK ~= true then
-        hc.attrOK = false
-        if not combat() then for _, x in ipairs(kids) do updateClicks(x) end end
-        S:Print("HealAssist: the game won't cast from a rank it picked itself - clicks cast their set ranks.")
-      end
-    end) end
-    return
-  end
+  if isSecret(v) then return end                    -- r66: (no click casts a hidden value since r47)
   local key, r = valueInfo(v)
   if key then lastClick = { key = key, rank = r, t = GetTime(), value = v } end
 end
@@ -5941,7 +5993,6 @@ end
 S.HealAssistRankless = rankless
 S.HealAssistIdInfo = function(id) return idInfo(id) end
 local function onCast(_, unit, a2, a3, a4)
-  if unit == "player" and hc.pending then hc.pending = nil; hc.misses = 0; hc.attrOK = true end
   if unit ~= "player" or not lastClick or GetTime() - lastClick.t > 1.5 then return end
   -- UNIT_SPELLCAST_SENT: unit, target, castGUID, spellID   /   SUCCEEDED: unit, castGUID, spellID
   local id = (type(a4) == "number" and a4) or (type(a3) == "number" and a3) or nil
@@ -5956,8 +6007,7 @@ local function onCast(_, unit, a2, a3, a4)
   if r == want.rank then return end
   if L().castBy ~= "name" then
     L().castBy = "name"
-    if S.HealAssistLiveHandler then S.HealAssistLiveHandler() end
-    if not combat() then for _, b in ipairs(kids) do updateClicks(b) end end
+    if not combat() then S.HAClickAll() end        -- r66: each frame on its own
     S:Print(string.format("HealAssist: you asked for %s Rank %d but the game cast Rank %d - switched to casting by name (\"%s(Rank N)\"). Try again%s.",
       sname(key), want.rank, r, sname(key), combat() and " after this fight" or ""))
     if S.RefreshHealAssist then S:RefreshHealAssist() end
@@ -5968,14 +6018,14 @@ end
 S:On("UNIT_SPELLCAST_SENT", onCast)
 -- out of range / out of mana etc. still means the click tried to cast
 S:On("UI_ERROR_MESSAGE", function(_, errType, msg)
-  if hc.pending then hc.pending = nil end
   pcall(S.HALOS.error, msg)                        -- r53: line of sight
 end)
 S:On("UNIT_SPELLCAST_SUCCEEDED", function(e, unit, ...)
+  if unit ~= "player" then return end               -- r66: everyone's casts fire this; only ours matter
   pcall(S.HALOS.cast, unit)
   return onCast(e, unit, ...)
 end)
-S:On("UNIT_SPELLCAST_START", function(_, unit) pcall(S.HALOS.cast, unit) end)   -- r53: a heal with a cast time started = in sight
+S:On("UNIT_SPELLCAST_START", function(_, unit) if unit == "player" then pcall(S.HALOS.cast, unit) end end)   -- r53: a heal with a cast time started = in sight
 function S.HealAssistLastCast() return lastCast end
 
 ---------------------------------------------------------------------------
@@ -6013,14 +6063,16 @@ end
 S:On("PLAYER_REGEN_DISABLED", function()
   -- the last moment we may still change clicks (they keep what they cast; nothing depends on health)
   S.HAG.fighting = true                  -- (InCombatLockdown is still false here)
-  if S.HAE.win.on then S.HAE.win.close(); S:Print("HealAssist: the editor closed (combat).") end
+  -- r66: each step on its own: an error in one (the editor closing) can't skip the last click pass below
+  local safe = S.HASafe
+  if S.HAE.win.on then safe(S.HAE.win.close); S:Print("HealAssist: the editor closed (combat).") end
   pcall(S.HAE.fightChanged)                         -- r55: parts set to show only in / out of a fight
   if not header then return end
-  if S.HAG.LM.on then S.HAG.layout(false); S:Print("HealAssist: layout mode closed (combat).") end
-  if test.on then S.HealAssistTest(false); S:Print("HealAssist: test mode ended (combat).") end
-  S.HAG.preCombat()
-  S.HAG.fade(true)
-  for _, b in ipairs(kids) do pcall(updateClicks, b, true) end
+  if S.HAG.LM.on then safe(S.HAG.layout, false); S:Print("HealAssist: layout mode closed (combat).") end
+  if test.on then safe(S.HealAssistTest, false); S:Print("HealAssist: test mode ended (combat).") end
+  safe(S.HAG.preCombat)
+  safe(S.HAG.fade, true)
+  S.HAClickAll(true)
   if RAID.mag then pcall(updateClicks, RAID.mag, true) end
 end)
 S:On("PLAYER_REGEN_ENABLED", function()
@@ -6029,9 +6081,9 @@ S:On("PLAYER_REGEN_ENABLED", function()
   pcall(S.HARD.afterFight)                          -- r55: corners that had to wait for the fight
   pcall(S.HAE.win.afterFight)                       -- r55: editor changes that had to wait
   if not header then return end
-  if pending then applyLayout() end
-  S.HAG.fade(false)
-  for _, b in ipairs(kids) do updateClicks(b) end
+  if pending then S.HASafe(applyLayout) end
+  S.HASafe(S.HAG.fade, false)
+  S.HAClickAll()                                    -- r66: each frame on its own
 end)
 -- these come in bursts (switching specs fires SPELLS_CHANGED many times): one refresh for all of them
 local ranksPending
@@ -6080,7 +6132,7 @@ S:On("GROUP_ROSTER_UPDATE", function()
   if not header then return end
   RAID.check()                                    -- joined / left a raid: raid layout (after combat if needed)
   S.HAG.roster()                                  -- r51: grew past 10 / 20, joined or left: that size's layout
-  if not combat() then for _, b in ipairs(kids) do updateClicks(b) end end
+  if not combat() then S.HAClickAll() end          -- r66: each frame on its own
 end)
 S:Listen("LOGIN", function()
   local c = CL()
@@ -6117,7 +6169,6 @@ function S.HealAssistLadder(key)
   b["|1"] = { kind = "smart", key = key }
   b["shift|1"] = { kind = "rank", key = key, rank = at(1 / 3) }
   b["ctrl|1"] = { kind = "rank", key = key, rank = at(2 / 3) }
-  if CL().combat == "keep" then CL().combat = "max" end
   if not combat() then for _, x in ipairs(kids) do x.haMarkSig = nil; x.haZonePre = nil; updateClicks(x) end end
   local c = CL().combat
   local fb = (c == "mid" and R.list[ceil(n / 2)]) or (c == "low" and R.list[1]) or R.max
@@ -6153,8 +6204,18 @@ syncCustom = function()
     end
     if into then
       table.remove(list, i)
+      local xk = "X" .. tostring(id)
       for _, bd in pairs(c.binds or {}) do
-        if type(bd) == "table" and bd.key == "X" .. tostring(id) then bd.key = into end
+        if type(bd) == "table" and bd.key == xk then bd.key = into end
+      end
+      -- r66: the raid hover keys follow too, and the copy's steps move over when the built-in has none yet
+      local rl = type(L().raid) == "table" and L().raid.keyList
+      for _, row in ipairs(type(rl) == "table" and rl or {}) do if type(row) == "table" and row.spell == xk then row.spell = into end end
+      local sp = type(c.spells) == "table" and c.spells
+      if sp and type(sp[xk]) == "table" then
+        local have = sp[into]
+        if type(have) ~= "table" or ((type(have.th) ~= "table" or next(have.th) == nil) and type(have.tank) ~= "table") then sp[into] = sp[xk] end
+        sp[xk] = nil
       end
       if S.Print then S:Print("HealAssist: " .. SPELLS[into].name .. " is built in now - your own copy was folded into it (your clicks keep working).") end
     end
@@ -6179,8 +6240,10 @@ local function findSpell(text)
     local t = try(C_Spell.GetSpellInfo, text)
     if type(t) == "table" and t.spellID then return t.spellID end
   end
-  if GetSpellInfo then local _, _, _, _, _, _, id = try(GetSpellInfo, text); if id then return id end end
+  -- r66: the 7th return (try() hands back only 5)
+  if GetSpellInfo then local ok, _, _, _, _, _, _, id = pcall(GetSpellInfo, text); if ok and type(id) == "number" and not isSecret(id) then return id end end
 end
+S.HealAssistFindSpell = findSpell                  -- r66: (tests)
 local function customChanged()
   S.HealAssistHotDirty = true
   customSynced = false
@@ -6216,6 +6279,9 @@ function S.HealAssistRemoveSpell(id)
   local list = CL().custom
   for i = #list, 1, -1 do if tonumber(list[i].id) == id then table.remove(list, i) end end
   for _, b in pairs(CL().binds) do if type(b) == "table" and b.key == key then b.kind = "none"; b.key = nil end end
+  -- r66: a raid hover key on it casts nothing now (it showed "X<id>")
+  local rl = type(L().raid) == "table" and L().raid.keyList
+  for _, row in ipairs(type(rl) == "table" and rl or {}) do if type(row) == "table" and row.spell == key then row.spell = "none" end end
   CL().spells[key] = nil
   customChanged()
 end
@@ -6223,7 +6289,16 @@ end
 local cwin
 function S.HealAssistRefreshCustom()
   if not cwin or not cwin:IsShown() then return end
-  local list = CL().custom
+  -- r66 (user-approved): every spell of your own in a scrolling list, filtered by the search box (by name)
+  local all, list = CL().custom, {}
+  local q = cwin.find and cwin.find:GetText() or ""
+  q = (type(q) == "string" and not isSecret(q)) and q:gsub("^%s+", ""):gsub("%s+$", ""):lower() or ""
+  for _, e in ipairs(all) do
+    local nm = tostring(e.name or spellName(e.id) or "")
+    if q == "" or nm:lower():find(q, 1, true) then list[#list + 1] = e end
+  end
+  for i = #cwin.rows + 1, #list do cwin.newRow(i) end
+  cwin.child:SetHeight(max(10, #list * 28))
   for i, row in ipairs(cwin.rows) do
     local e = list[i]
     if e then
@@ -6237,6 +6312,7 @@ function S.HealAssistRefreshCustom()
       row.icon:Hide(); row.text:SetText(""); row.rm:Hide()
     end
   end
+  cwin.empty:SetText(#all == 0 and "|cff888888No spells added yet.|r" or "|cff888888None of your spells has that in its name.|r")
   cwin.empty:SetShown(#list == 0)
 end
 function S:ShowHealAssistSpells()
@@ -6259,17 +6335,25 @@ function S:ShowHealAssistSpells()
       local h = box:GetScript("OnEnterPressed"); if h then h(box) end
     end)
     addB:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    -- r66: a search box over a scrolling list (was 10 fixed rows: an 11th spell couldn't be seen or removed)
+    cwin.find = UI:Edit(cwin, 388, 22, "Search your spells...", function() end)
+    cwin.find:SetPoint("TOPLEFT", 16, -130)
+    cwin.find:HookScript("OnTextChanged", function() S.HealAssistRefreshCustom() end)
+    local sf, child = UI:Scroll(cwin, 412, 254)
+    sf:SetPoint("TOPLEFT", 10, -160)
+    cwin.scroll, cwin.child = sf, child
     cwin.rows = {}
-    for i = 1, 10 do
-      local y = -132 - (i - 1) * 28
+    function cwin.newRow(i)
+      local y = -(i - 1) * 28
       local row = {}
-      row.icon = cwin:CreateTexture(nil, "ARTWORK"); row.icon:SetSize(20, 20); row.icon:SetPoint("TOPLEFT", 18, y - 2)
-      row.text = UI:Text(cwin, "", "normal"); row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0); row.text:SetWidth(260); row.text:SetWordWrap(false)
-      row.rm = UI:Button(cwin, "|cffff7777Remove|r", 72, 20, function(self) if self.id then S.HealAssistRemoveSpell(self.id) end end)
-      row.rm:SetPoint("TOPRIGHT", -16, y)
+      row.icon = child:CreateTexture(nil, "ARTWORK"); row.icon:SetSize(20, 20); row.icon:SetPoint("TOPLEFT", 8, y - 4)
+      row.text = UI:Text(child, "", "normal"); row.text:SetPoint("LEFT", row.icon, "RIGHT", 8, 0); row.text:SetWidth(250); row.text:SetWordWrap(false)
+      row.rm = UI:Button(child, "|cffff7777Remove|r", 72, 20, function(self) if self.id then S.HealAssistRemoveSpell(self.id) end end)
+      row.rm:SetPoint("TOPRIGHT", child, "TOPRIGHT", -4, y - 2)
       cwin.rows[i] = row
+      return row
     end
-    cwin.empty = UI:Text(cwin, "|cff888888No spells added yet.|r", "small"); cwin.empty:SetPoint("TOPLEFT", 18, -136)
+    cwin.empty = UI:Text(cwin, "|cff888888No spells added yet.|r", "small"); cwin.empty:SetPoint("TOPLEFT", 18, -166)
     cwin:HookScript("OnShow", function() rankCache = nil; S.HealAssistRefreshCustom() end)
   end
   cwin:Show(); cwin:Raise()
@@ -6310,11 +6394,9 @@ local function cureOptions()
   return out
 end
 local function refreshAll()
-  if S.HealAssistLiveHandler then S.HealAssistLiveHandler() end
   curveState.sig = nil
   if header and not combat() then for _, b in ipairs(kids) do b.haMarkSig = nil; b.haZonePre = nil; updateClicks(b) end end
   if S.HAX and S.HAX.installed then S.HAX.refresh() end      -- r52: other addons' frames too
-  curveState.sig = nil
 end
 S.HealAssistRefreshAll = function() refreshAll() end
 local function spellOptions()
@@ -6363,7 +6445,8 @@ local function buildClicks(p)
       cur().key = v; changed()
     end)
     row.spell:SetPoint("LEFT", row.kind, "RIGHT", 6, 0)
-    row.rank = UI:Dropdown(child, 80, function() return rankOptions(cur().key) end, 1, function(v) cur().rank = v; changed() end)
+    -- r66: reading the menu's options doesn't make an empty click (16 { kind = "none" } binds were saved)
+    row.rank = UI:Dropdown(child, 80, function() local b = CL().binds[bk]; return rankOptions(type(b) == "table" and b.key or nil) end, 1, function(v) cur().rank = v; changed() end)
     row.rank:SetPoint("LEFT", row.spell, "RIGHT", 6, 0)
     row.cure = UI:Dropdown(child, 150, cureOptions, nil, function(v) cur().cure = v; changed() end)
     row.cure:SetPoint("LEFT", row.kind, "RIGHT", 6, 0)
@@ -6384,7 +6467,12 @@ local function buildClicks(p)
         self.cure:SetValue(b.cure)
         for _, o in ipairs(cureOptions()) do if o.value == b.cure then self.cure.text:SetText(o.text) end end
       end
-      if spelly then self.spell:SetValue(b.key); self.spell.text:SetText(sname(b.key) .. (knownKey(b.key) and "" or " |cff777777(not learned)|r")) end
+      if spelly then
+        self.spell:SetValue(b.key)
+        -- r66: no spell picked yet says so (it read "nil (not learned)")
+        if b.key == nil then self.spell.text:SetText("|cff777777Pick a spell|r")
+        else self.spell.text:SetText(sname(b.key) .. (knownKey(b.key) and "" or " |cff777777(not learned)|r")) end
+      end
       if kind == "rank" then self.rank:SetValue(tonumber(b.rank) or 1); self.rank.text:SetText("Rank " .. tostring(b.rank or 1)) end
     end
     p.rows[#p.rows + 1] = row
@@ -6412,7 +6500,7 @@ local function buildClicks(p)
   note:SetPoint("TOPLEFT", 14, yb); note:SetWidth(W - 28); note:SetJustifyH("LEFT")
   local lad = UI:Button(p, "Rank ladder", 120, 22, function()
     UI:Confirm("Set Shift / Ctrl + left click to two ranks of your main heal, for picking the rank in combat?\n(Your current Shift / Ctrl + left clicks are replaced. Alt + left click stays Target.)", function() S.HealAssistLadder() end, "Set")
-  end, "In combat the game won't let a click change rank by itself. This binds two ranks to Shift / Ctrl + left click (plain left click casts your top rank in combat); the rank marks show where each step starts (raid frames can show S / C / L letters - Raid tab).")
+  end, "In combat the game won't let a click change rank by itself. This binds two ranks to Shift / Ctrl + left click (plain left click still casts by where you click on the bar); the rank marks show where each step starts (raid frames can show S / C / L letters - Raid tab).")
   lad:SetPoint("BOTTOMRIGHT", -140, 14)
   local cus = UI:PrimaryButton(p, "+ Add a spell...", 140, 22, function() S:ShowHealAssistSpells() end,
     { "Add any spell that isn't in the menus (any class) - by name, spell ID or dragged from your spellbook.", "It then shows in every spell menu here, with its ranks. Also at the bottom of each spell menu." })
@@ -6458,7 +6546,7 @@ local function clampStep(key, r, v)
   return v
 end
 local function setStep(key, r, v)
-  if not key or not r then return end
+  if not key or not r or combat() then return end   -- r66: steps don't change in a fight (the clicks couldn't follow)
   local v2 = clampStep(key, r, v)
   S.HARL.cfgW(key).th[r] = v2                    -- r57: in the Tanks view: the tank's step
 end
@@ -6556,10 +6644,13 @@ local function buildRankVisual(p, top, height)
     pn.StopDrag = stopDrag
     pn:SetScript("OnMouseDown", function(self, btn)
       if btn ~= "LeftButton" or not p.key then return end
+      -- r66 (user-approved): like the rank chips, the steps refuse in a fight (the marks moved, the clicks couldn't)
+      if combat() then S:Print("HealAssist: change ranks after the fight.") return end
       if v.dragging and v.dragging ~= self then v.dragging:StopDrag() end
       v.dragging = self
       pinTip(self)
       self:SetScript("OnUpdate", function()
+        if combat() then stopDrag(self) return end   -- r66: a fight started mid-drag: the step stays where it was set
         local m = v:MissAt(cursorX())
         setStep(p.key, self.rank, m)
         v:Layout(true)
@@ -6569,6 +6660,7 @@ local function buildRankVisual(p, top, height)
     end)
     pn:SetScript("OnMouseUp", function(self, btn)
       if btn == "RightButton" and p.key and not v.dragging then
+        if combat() then S:Print("HealAssist: change ranks after the fight.") return end   -- r66
         S.HARL.cfgW(p.key).th[self.rank] = nil
         refreshAll(); p:Refresh()
         return
@@ -6757,7 +6849,10 @@ local function buildRanks(p)
   yb = yb - 34
   local bl = UI:Text(p, "Missing less than the first step:", "small"); bl:SetPoint("TOPLEFT", 14, yb - 5)
   p.below = UI:Dropdown(p, 200, { { value = "low", text = "Cast the lowest rank" }, { value = "skip", text = "Don't cast" } }, "low",
-    function(v) if p.key then S.HARL.cfgW(p.key).below = v; refreshAll(); p:Refresh() end end)
+    function(v)
+      if combat() then S:Print("HealAssist: change ranks after the fight."); p:Refresh() return end   -- r66: as the rank chips
+      if p.key then S.HARL.cfgW(p.key).below = v; refreshAll(); p:Refresh() end
+    end)
   p.below:SetPoint("TOPLEFT", 230, yb)
   yb = yb - 30
   p.example = UI:Text(p, "", "small"); p.example:SetPoint("TOPLEFT", 14, yb); p.example:SetWidth(W - 28); p.example:SetJustifyH("LEFT")
@@ -6766,8 +6861,8 @@ local function buildRanks(p)
   tk:SetPoint("TOPLEFT", 0, yb - 34); tk:SetSize(W, 96)
   p.tank = tk
   local tl = UI:Text(tk, "Always a tank:", "small"); tl:SetPoint("TOPLEFT", 14, -5)
-  local function addTank(name)
-    local k = S.HARL.mark(name, true)
+  local function addTank(name, u)
+    local k = S.HARL.mark(name, true, u)
     if not k then S:Print("HealAssist: type a name first.") return end
     p.tankEdit:SetText(""); p.tankEdit:ClearFocus()
     refreshAll(); p:Refresh()
@@ -6779,7 +6874,7 @@ local function buildRanks(p)
   p.tankTarget = UI:Button(tk, "Add my target", 110, 24, function()
     local k = exists("target") and bool(try(UnitIsPlayer, "target")) and S.HARL.unitKey("target")
     if not k then S:Print("HealAssist: target a player first.") return end
-    addTank(k)
+    addTank(k, "target")
   end)
   p.tankTarget:SetPoint("TOPLEFT", 306, 0)
   p.tankDrop = UI:Dropdown(tk, 150, function()
@@ -6856,7 +6951,7 @@ local function buildLook(p)
     return c
   end
   p.checks = {}
-  p.checks.on = chk("Show the HealAssist frames", "on", nil, function(v) if v and not anchor then if combat() then S:Print("HealAssist: the frames appear after combat.") else buildFrames() end end end)
+  p.checks.on = chk("Show the HealAssist frames", "on", nil, function(v) if v and not anchor then if combat() then S:Print("HealAssist: the frames appear after combat.") elseif classMode() == "off" then S.HAOffLine() else buildFrames() end end end)
   -- r52: HealAssist clicks + rank areas on EllesmereUI's raid frames (r64, user: "Unmark ellesmere mode as experimental")
   p.eui = UI:Check(p, "Use on EllesmereUI's frames", L().eui, function(v)
     if combat() then S:Print("HealAssist: after this fight."); p.eui:SetChecked(L().eui and true or false) return end
@@ -6887,10 +6982,10 @@ local function buildLook(p)
   -- r48: group-heal reach glow
   p.checks.reach = UI:Check(p, "Shift: show group heal reach", L().reach, function(v) L().reach = v; S.HealAssistReachTick() end,
     { "Hold Shift with the mouse over a frame: everyone your group heal could hit from that person glows green - also in combat.",
-      "Chain Heal: bright = first jump, dim = second jump. Wild Growth: everyone around them. Prayer of Healing: your party group in range of you.",
-      "Chain Heal and Wild Growth need positions, which the game only gives in the open world (not in dungeons or raids)." })
+      "Chain Heal: bright = first jump, dim = second jump. Wild Growth and Prayer of Healing: that person's party (in a raid, their group) within reach of them - 40 yards for Prayer of Healing.",
+      "Positions come from the game only in the open world (not in dungeons or raids): there Chain Heal and Wild Growth can't show it, and Prayer of Healing lights their party members in your healing range." })
   p.checks.reach:SetPoint("TOPLEFT", 300, y + 52)
-  p.reachYd = UI:Slider(p, 270, "Jump / reach (yards)", 5, 40, 0.5, 12.5, function(v)
+  p.reachYd = UI:Slider(p, 270, "Jump / reach (yards)", 5, 45, 0.5, 12.5, function(v)   -- r66: up to 45 (Wild Growth 43.5)
     local k = S.HealAssistReachKey and S.HealAssistReachKey()
     if k == "WG" then L().reachWG = v else L().reachCH = v end
   end, function(v) return string.format("%.1f", v) end)
@@ -6902,7 +6997,7 @@ local function buildLook(p)
   p.checks.rangeText:SetPoint("TOPLEFT", 300, y + 26)
   y = y - 6
   local function sld(label, key, lo, hi, step, fmt)
-    local s = UI:Slider(p, W - 40, label, lo, hi, step, L()[key], function(v) L()[key] = v; applyLayout() end, fmt)
+    local s = UI:Slider(p, W - 40, label, lo, hi, step, L()[key], function(v) L()[key] = v; S.HALaySoon() end, fmt)
     s:SetPoint("TOPLEFT", 16, y); y = y - 28
     return s
   end
@@ -6912,7 +7007,10 @@ local function buildLook(p)
     rangeAlpha = sld("Out of range / line of sight opacity", "rangeAlpha", 0.1, 1, 0.05, function(v) return floor(v * 100 + 0.5) .. "%" end),
   }
   -- role icon size: the heal-over-time row in the top left moves with it, so its frames are refreshed too
-  p.sliders.roleSize = UI:Slider(p, W - 40, "Role icon size", 8, 28, 1, L().roleSize, function(v) L().roleSize = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
+  p.sliders.roleSize = UI:Slider(p, W - 40, "Role icon size", 8, 28, 1, L().roleSize, function(v)
+    L().roleSize = v
+    S.HALaySoon(function() refreshAll(); if test.on then placeTest() end end)   -- r66: 0.3 s after the last move
+  end)
   p.sliders.roleSize:SetPoint("TOPLEFT", 16, y); y = y - 28
   -- r55 (B-18): round corners for the frames' boxes, bars and icons; CollectiveUI's number wins when it sets one
   p.round = UI:Slider(p, W - 40, "Corner roundness", 0, 12, 1, (S.HARD.value()), function(v)
@@ -6945,7 +7043,6 @@ local function buildLook(p)
   p.ooc:SetPoint("TOPLEFT", 400, y)
   UI:Tip(p.ooc, "Out of combat", { "Show: always there. Fade: see-through until a fight starts. Hide: the frames only come up in combat.", "In combat they're always fully shown." })
   y = y - 30
-  p.status = UI:Text(p, "", "small"); p.status:SetPoint("TOPLEFT", 16, y); p.status:SetWidth(W - 32); p.status:SetJustifyH("LEFT")
   p.test = UI:PrimaryButton(p, "Test mode", 130, 24, function() S.HealAssistTest() end,
     "A made-up group whose health changes on its own: watch the marks and text follow your settings live. Left-click a test frame to heal it with the shown rank, right-click to hit it.")
   p.test:SetPoint("BOTTOMLEFT", 14, 14)
@@ -6967,85 +7064,145 @@ local function buildLook(p)
     local rv, hub = S.HARD.value()
     self.round:SetValue(rv)
     if self.round.label then self.round.label:SetText(hub and "Roundness |cffaaaaaa(CollectiveUI)|r" or "Corner roundness") end
-    self.status:SetText("")
   end
 end
 
 local function buildDispels(p)
+  -- r66 (user-approved layout): a short hint, two cards ("Cures and debuffs", "Timers and debuff icons"),
+  -- controls two to a row, and one status line with a coloured dot each (the full texts in its tooltip).
+  -- Every setting, key and callback is the one it was; old labels stay findable through the search (haSearch).
   local y = -10
-  local hint = UI:Text(p, "|cffaaaaaaA button for each cure your class knows sits beside every bar - click it to cure that person (works in combat). Out of combat the button you need lights up and the bar shows the debuff's colour and name. With \"Let the game draw debuffs\" on, the game itself does the colouring, the type name and the button glow - also in combat (WoW Forever hides debuffs from addon code, but not from its own aura containers).|r", "small")
+  local hint = UI:Text(p, "|cffaaaaaaCure buttons sit beside every bar and work in combat. The game draws debuffs, timers and the button glow for you.|r", "small")
   hint:SetPoint("TOPLEFT", 14, y); hint:SetWidth(W - 28); hint:SetJustifyH("LEFT")
-  y = y - 58
-  local pl = UI:Text(p, "Cure buttons:", "small"); pl:SetPoint("TOPLEFT", 16, y - 5)
-  p.pos = UI:Dropdown(p, 200, { { value = "right", text = "Outside, after the bar" }, { value = "left", text = "Outside, before the bar" }, { value = "off", text = "Off" } }, L().dispel,
+  y = y - 30
+  local LKc = S.HALook
+  local function card(top, title)
+    local f = CreateFrame("Frame", nil, p)
+    f:SetPoint("TOPLEFT", 8, top); f:SetPoint("RIGHT", p, "RIGHT", -8, 0)
+    if LKc and LKc.Panel then pcall(LKc.Panel, f, "card") end      -- Questicus' card (standalone); plain in Command Center
+    local t = UI:Text(f, "|cffffd100" .. title .. "|r", "normal"); t:SetPoint("TOPLEFT", 10, -8)
+    f.title = t
+    return f
+  end
+  local HALF = floor((W - 56) / 2)                -- two controls side by side in a card
+  local X2 = 18 + HALF + 12
+  ------------------------------------------------------------------ card 1
+  local c1 = card(y, "Cures and debuffs")
+  p.card1 = c1
+  local cy = -32
+  local pl = UI:Text(c1, "Cure buttons:", "small"); pl:SetPoint("TOPLEFT", 10, cy - 5)
+  p.pos = UI:Dropdown(c1, 200, { { value = "right", text = "Outside, after the bar" }, { value = "left", text = "Outside, before the bar" }, { value = "off", text = "Off" } }, L().dispel,
     function(v) L().dispel = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
-  p.pos:SetPoint("TOPLEFT", 150, y); y = y - 30
+  p.pos:SetPoint("TOPLEFT", 134, cy); cy = cy - 30
   -- r57 / r58: cure buttons on EllesmereUI's frames, a style for each group size
-  local el = UI:Text(p, "On EllesmereUI:", "small"); el:SetPoint("TOPLEFT", 16, y - 5)
+  local el = UI:Text(c1, "On EllesmereUI:", "small"); el:SetPoint("TOPLEFT", 10, cy - 5)
   p.euiBy = {}
   local SZ = { { "5", "Party" }, { "10", "10" }, { "20", "20" }, { "40", "40" } }
   for i, e in ipairs(SZ) do
-    local d = UI:Dropdown(p, 104, { { value = "beside", text = e[2] .. ": Beside" }, { value = "edge", text = e[2] .. ": Edge" }, { value = "off", text = e[2] .. ": Off" } }, nil,
+    local d = UI:Dropdown(c1, 104, { { value = "beside", text = e[2] .. ": Beside" }, { value = "edge", text = e[2] .. ": Edge" }, { value = "off", text = e[2] .. ": Off" } }, nil,
       function(v)
         if combat() then S:Print("HealAssist: after this fight."); p:Refresh() return end
         local l = L()
         if type(l.euiCureBy) ~= "table" then l.euiCureBy = {} end
         l.euiCureBy[e[1]] = v; refreshAll()
       end)
-    d:SetPoint("TOPLEFT", 150 + (i - 1) * 108, y)
+    d:SetPoint("TOPLEFT", 134 + (i - 1) * 108, cy)
     UI:Tip(d, "Cure buttons on EllesmereUI's frames - " .. (e[1] == "5" and "solo or party" or ("raid of up to " .. e[1])), { "With \"Use on EllesmereUI's frames\" on (Frames tab). Each group size keeps its own choice.",
       "Beside: the same buttons as on HealAssist's frames, beside theirs.", "Edge: the cure icons sit inside the bottom-right corner of their health bar, and their frame lights up in the debuff's colour like HealAssist's frames do. That corner casts the cure, not a heal.",
       "Off: no cure buttons on their frames.", "They follow the person when EllesmereUI moves people around, also in a fight." })
     p.euiBy[e[1]] = d
   end
-  y = y - 34
-  p.size = UI:Slider(p, W - 40, "Button size (max)", 10, 30, 1, L().dispelSize, function(v) L().dispelSize = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
-  p.size:SetPoint("TOPLEFT", 16, y); y = y - 28
-  p.idle = UI:Slider(p, W - 40, "Button when not needed", 0, 1, 0.05, L().dispelIdle, function(v) L().dispelIdle = v end, function(v) return floor(v * 100 + 0.5) .. "%" end)
-  p.idle:SetPoint("TOPLEFT", 16, y); y = y - 34
-  local function chk(label, key, tip)
-    local c = UI:Check(p, label, L()[key], function(v) L()[key] = v end, tip)
-    c:SetPoint("TOPLEFT", 16, y); y = y - 26
+  cy = cy - 34
+  p.size = UI:Slider(c1, HALF, "Button size (max)", 10, 30, 1, L().dispelSize, function(v) L().dispelSize = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
+  p.size:SetPoint("TOPLEFT", 10, cy)
+  p.idle = UI:Slider(c1, HALF, "When not needed", 0, 1, 0.05, L().dispelIdle, function(v) L().dispelIdle = v end, function(v) return floor(v * 100 + 0.5) .. "%" end)
+  p.idle:SetPoint("TOPLEFT", X2, cy); p.idle.haSearch = "Button when not needed"
+  UI:Tip(p.idle, "Button when not needed", { "How visible a cure button is while that person has nothing it can cure." })
+  cy = cy - 34
+  local col = 0
+  local function chk(label, key, tip, old)
+    local c = UI:Check(c1, label, L()[key], function(v) L()[key] = v end, tip or old)
+    c:SetPoint("TOPLEFT", col == 0 and 10 or X2, cy)
+    c.haSearch = old                                  -- the old, longer label: still found by the search
+    if col == 1 then cy = cy - 26 end
+    col = 1 - col
     return c
   end
-  p.c1 = chk("Colour the bar for a debuff", "dispelColor", "Poison green, curse purple, disease brown, magic blue.")
-  p.c2 = chk("Write the debuff type on the bar", "dispelText")
-  p.c3 = chk("Only debuffs my class can remove", "dispelMine")
-  p.c4 = chk("Let the game draw debuffs (works in combat)", "dispelEngine",
-    "Uses Blizzard's aura containers: the game itself tints the bar, writes the type and lights the right cure button, also in combat. Off: HealAssist reads debuffs itself (out of combat only).")
-  p.wash = UI:Slider(p, W - 40, "Bar tint strength", 0, 1, 0.05, L().dispelWash, function(v) L().dispelWash = v; refreshAll() end, function(v) return floor(v * 100 + 0.5) .. "%" end)
+  p.c1 = chk("Colour the bar", "dispelColor", { "Colour the bar for a debuff", "Poison green, curse purple, disease brown, magic blue." }, "Colour the bar for a debuff")
+  p.c2 = chk("Write the type", "dispelText", { "Write the debuff type on the bar" }, "Write the debuff type on the bar")
+  p.c3 = chk("Only mine to remove", "dispelMine", { "Only debuffs my class can remove" }, "Only debuffs my class can remove")
+  p.c4 = chk("Game draws debuffs", "dispelEngine",
+    { "Let the game draw debuffs (works in combat)",
+      "A button for each cure your class knows sits beside every bar - click it to cure that person (works in combat). Out of combat the button you need lights up and the bar shows the debuff's colour and name.",
+      "With this on, the game itself does the colouring, the type name and the button glow - also in combat (WoW Forever hides debuffs from addon code, but not from its own aura containers): Blizzard's aura containers tint the bar, write the type and light the right cure button.",
+      "Off: HealAssist reads debuffs itself (out of combat only)." }, "Let the game draw debuffs (works in combat)")
+  p.wash = UI:Slider(c1, W - 56, "Bar tint strength", 0, 1, 0.05, L().dispelWash, function(v) L().dispelWash = v; refreshAll() end, function(v) return floor(v * 100 + 0.5) .. "%" end)
   UI:Tip(p.wash, "Bar tint strength", { "How strongly a debuff tints the whole health bar. Low = you can still see the health through it; the coloured border around the bar shows the type (when the game draws debuffs). 0% = border only." })
-  p.wash:SetPoint("TOPLEFT", 16, y); y = y - 30
-  -- heal over time
-  local hh = UI:Text(p, "|cffffd100Heal over time|r", "normal"); hh:SetPoint("TOPLEFT", 16, y - 4); y = y - 24
+  p.wash:SetPoint("TOPLEFT", 10, cy); cy = cy - 34
+  -- your cures: one line of small icon + name chips
+  p.list = UI:Text(c1, "", "small"); p.list:SetPoint("TOPLEFT", 10, cy); p.list:SetWidth(W - 56); p.list:SetJustifyH("LEFT")
+  cy = cy - 30                                        -- (room for 2 lines)
+  c1:SetHeight(-cy + 6)
+  y = y + cy - 6 - 8
+  ------------------------------------------------------------------ card 2
+  local c2 = card(y, "Timers and debuff icons")
+  p.card2 = c2
+  cy = -32
   local function hotChanged() if test.on then placeTest() end; refreshAll() end
-  p.h1 = UI:Check(p, "Show heal-over-time timers on the frames", L().hots, function(v) L().hots = v; hotChanged() end,
-    "Renew, Prayer of Mending, Rejuvenation, Regrowth, Lifebloom, Wild Growth, Riptide (every rank), shields (Power Word: Shield, Earth Shield) and your own added spells: an icon with the time left, drawn by the game - also in combat.")
-  p.h1:SetPoint("TOPLEFT", 16, y)
-  p.soul = UI:Check(p, "Weakened Soul marker", L().soul, function(v) L().soul = v; hotChanged() end,
+  p.h1 = UI:Check(c2, "Heal-over-time timers", L().hots, function(v) L().hots = v; hotChanged() end,
+    { "Show heal-over-time timers on the frames", "Renew, Prayer of Mending, Rejuvenation, Regrowth, Lifebloom, Wild Growth, Riptide (every rank), shields (Power Word: Shield, Earth Shield) and your own added spells: an icon with the time left, drawn by the game - also in combat." })
+  p.h1:SetPoint("TOPLEFT", 10, cy); p.h1.haSearch = "Show heal-over-time timers on the frames"
+  p.soul = UI:Check(c2, "Weakened Soul marker", L().soul, function(v) L().soul = v; hotChanged() end,
     { "Priests: a red-ringed icon with the time left while someone has Weakened Soul (anyone's), in the other top corner - drawn by the game, also in combat.",
       "Then use the click you set for it (for example Shift + left click = Lesser Heal Rank 1). The game won't let a click switch spells by itself in combat." })
-  p.soul:SetPoint("TOPLEFT", 340, y); y = y - 28
-  local wl = UI:Text(p, "Whose:", "small"); wl:SetPoint("TOPLEFT", 16, y - 5)
-  p.hwho = UI:Dropdown(p, 150, { { value = "mine", text = "Mine" }, { value = "all", text = "Everyone's" } }, L().hotWho,
+  p.soul:SetPoint("TOPLEFT", X2, cy); cy = cy - 28
+  local wl = UI:Text(c2, "Whose:", "small"); wl:SetPoint("TOPLEFT", 10, cy - 5)
+  p.hwho = UI:Dropdown(c2, 150, { { value = "mine", text = "Mine" }, { value = "all", text = "Everyone's" } }, L().hotWho,
     function(v) L().hotWho = v; hotChanged() end)
-  p.hwho:SetPoint("TOPLEFT", 70, y)
-  local ql = UI:Text(p, "Corner (party):", "small"); ql:SetPoint("TOPLEFT", 240, y - 5)
-  p.hpos = UI:Dropdown(p, 130, RAID.CORNERS, L().hotPos,
+  p.hwho:SetPoint("TOPLEFT", 64, cy)
+  local ql = UI:Text(c2, "Corner (party):", "small"); ql:SetPoint("TOPLEFT", X2, cy - 5)
+  p.hpos = UI:Dropdown(c2, 130, RAID.CORNERS, L().hotPos,
     function(v) L().hotPos = v; hotChanged() end)
-  p.hpos:SetPoint("TOPLEFT", 336, y); y = y - 32
-  p.hsize = UI:Slider(p, W - 40, "Timer icon size (party)", 8, 24, 1, L().hotSize, function(v) L().hotSize = v; hotChanged() end)
-  p.hsize:SetPoint("TOPLEFT", 16, y); y = y - 28
-  p.hmax = UI:Slider(p, W - 40, "Most icons per frame", 1, 6, 1, L().hotMax, function(v) L().hotMax = v; hotChanged() end)
-  p.hmax:SetPoint("TOPLEFT", 16, y); y = y - 30
+  p.hpos:SetPoint("TOPLEFT", X2 + 96, cy); cy = cy - 34
+  p.hsize = UI:Slider(c2, HALF, "Icon size (party)", 8, 24, 1, L().hotSize, function(v) L().hotSize = v; hotChanged() end)
+  p.hsize:SetPoint("TOPLEFT", 10, cy); p.hsize.haSearch = "Timer icon size (party)"
+  p.hmax = UI:Slider(c2, HALF, "Most icons", 1, 6, 1, L().hotMax, function(v) L().hotMax = v; hotChanged() end)
+  p.hmax:SetPoint("TOPLEFT", X2, cy); p.hmax.haSearch = "Most icons per frame"; cy = cy - 34
   -- debuff icons in the bottom-left corner, bordered in their type's colour (one row: switch + size)
-  p.d1 = UI:Check(p, "Debuff icons (bottom left)", L().debuffs, function(v) L().debuffs = v; hotChanged() end,
+  p.d1 = UI:Check(c2, "Debuff icons (bottom left)", L().debuffs, function(v) L().debuffs = v; hotChanged() end,
     "Up to 3 debuffs on each frame as icons with the time left, each with a border in its type's colour (Magic blue, Curse purple, Poison green, Disease brown). Drawn by the game - also in combat. Raid frames use the raid icon size.")
-  p.d1:SetPoint("TOPLEFT", 16, y)
-  p.dsize = UI:Slider(p, 250, "Debuff icon size", 8, 24, 1, L().debuffSize, function(v) L().debuffSize = v; hotChanged() end)
-  p.dsize:SetPoint("TOPLEFT", 300, y); y = y - 30
-  y = y - 4
-  p.list = UI:Text(p, "", "normal"); p.list:SetPoint("TOPLEFT", 16, y); p.list:SetWidth(W - 32); p.list:SetJustifyH("LEFT")
+  p.d1:SetPoint("TOPLEFT", 10, cy)
+  p.dsize = UI:Slider(c2, HALF, "Debuff icon size", 8, 24, 1, L().debuffSize, function(v) L().debuffSize = v; hotChanged() end)
+  p.dsize:SetPoint("TOPLEFT", X2, cy); cy = cy - 34
+  c2:SetHeight(-cy + 4)
+  y = y + cy - 4 - 10
+  ------------------------------------------------------------------ status: one line, a dot each
+  local st = CreateFrame("Frame", nil, p)
+  st:SetPoint("TOPLEFT", 14, y); st:SetSize(W - 28, 18)
+  if st.EnableMouse then st:EnableMouse(true) end
+  st.text = UI:Text(st, "|cffaaaaaaDrawn by the game:|r", "small"); st.text:SetPoint("LEFT", 0, 0)
+  st.dots, st.names = {}, {}
+  local NAMES3 = { "debuffs", "timers", "icons" }
+  local prev = st.text
+  for i = 1, 3 do
+    local d = st:CreateTexture(nil, "ARTWORK"); d:SetSize(9, 9); d:SetPoint("LEFT", prev, "RIGHT", 10, 0)
+    d:SetColorTexture(0.5, 0.5, 0.5, 1)
+    local n = UI:Text(st, "|cffaaaaaa" .. NAMES3[i] .. "|r", "small"); n:SetPoint("LEFT", d, "RIGHT", 4, 0)
+    st.dots[i], st.names[i] = d, n
+    prev = n
+  end
+  st:SetScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine("Drawn by the game", 1, 0.82, 0)
+    for _, line in ipairs(self.tip or {}) do GameTooltip:AddLine(line, 1, 1, 1, true) end
+    GameTooltip:Show()
+  end)
+  st:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  p.status = st
+  y = y - 18
+  p.bottomY = y                                        -- (the lowest point of the page: tests check it fits)
+  local DOT = { green = { 0.33, 1, 0.33 }, yellow = { 1, 0.82, 0 }, red = { 1, 0.47, 0.47 }, grey = { 0.5, 0.5, 0.5 } }
   function p:Refresh()
     dispelCache = nil
     self.pos:SetValue(L().dispel); self.size:SetValue(L().dispelSize); self.idle:SetValue(L().dispelIdle)
@@ -7055,47 +7212,49 @@ local function buildDispels(p)
     self.h1:SetChecked(L().hots and true or false); self.soul:SetChecked(L().soul and true or false); self.soul:SetShown(myClass() == "PRIEST"); self.hwho:SetValue(L().hotWho or "mine"); self.hpos:SetValue(L().hotPos or "TOPLEFT")
     self.hsize:SetValue(L().hotSize or 14); self.hmax:SetValue(L().hotMax or 3)
     self.d1:SetChecked(L().debuffs and true or false); self.dsize:SetValue(L().debuffSize or 14)
-    local lines = { "|cffffd100Your cures:|r" }
+    -- your cures: icon + name chips on one line, then the ones not used
+    local chips = {}
     local have = dispelButtons()
-    for _, info in ipairs(have) do lines[#lines + 1] = "|T" .. tostring(info.icon) .. ":16:16:0:0:64:64:5:59:5:59|t  " .. info.name .. "  |cffaaaaaa" .. info.typeList .. "|r" end
-    if #have == 0 then lines[#lines + 1] = (DISPELS[myClass()] and "|cff888888None learned yet.|r" or "|cff888888Your class has no cures.|r") end
+    for _, info in ipairs(have) do chips[#chips + 1] = "|T" .. tostring(info.icon) .. ":14:14:0:0:64:64:5:59:5:59|t " .. info.name end
+    local line = "|cffffd100Your cures:|r  " .. (#have > 0 and table.concat(chips, "    ") or (DISPELS[myClass()] and "|cff888888none learned yet|r" or "|cff888888your class has no cures|r"))
     local all = {}
     for _, e in ipairs(DISPELS[myClass()] or {}) do
       local got = false
       for _, info in ipairs(have) do if info.name == (spellName(e.ids[1]) or e.name) then got = true end end
       if not got then all[#all + 1] = e.name end
     end
-    if #all > 0 then lines[#lines + 1] = "|cff888888Not used / not learned: " .. table.concat(all, ", ") .. "|r" end
+    if #all > 0 then line = line .. "    |cff888888(not used: " .. table.concat(all, ", ") .. ")|r" end
+    self.list:SetText(line)
+    -- the three game-drawn parts: the same texts as before (now in the tooltip), and a dot colour each
     local eng = S.HealAssistEngine
     local nWait = 0; for _ in pairs(eng.waiting or {}) do nWait = nWait + 1 end
-    local st
-    if not L().dispelEngine then st = "off"
-    elseif eng.ok == false then st = "|cffff7777not available on this client|r - " .. tostring(eng.why or "")
-    elseif (eng.built or 0) > 0 then st = "|cff55ff55working on " .. eng.built .. " frame(s), also in combat|r" .. (nWait > 0 and (" - " .. nWait .. " waiting") or "")
-    elseif nWait > 0 then st = "|cffffd100waiting until auras are readable (after combat / outside the instance)|r"
-    elseif eng.why then st = "|cffff7777refused|r - " .. tostring(eng.why)
-    else st = "|cffffd100starting...|r" end
-    lines[#lines + 1] = "\n|cffaaaaaaGame-drawn debuffs: " .. st .. "|r"
-    local hs
-    if not L().hots then hs = "off"
-    elseif eng.ok == false then hs = "|cffff7777not available on this client|r"
-    elseif eng.hotFrames() > 0 then hs = "|cff55ff55working on " .. eng.hotFrames() .. " frame(s), also in combat|r"
-    elseif eng.hotWhy then hs = "|cffff7777refused|r - " .. tostring(eng.hotWhy)
-    elseif nWait > 0 then hs = "|cffffd100waiting until auras are readable|r"
-    else hs = "|cffffd100starting...|r" end
-    lines[#lines + 1] = "|cffaaaaaaHeal-over-time timers: " .. hs .. "|r"
-    local ds
-    if not L().debuffs then ds = "off"
-    elseif eng.ok == false then ds = "|cffff7777not available on this client|r"
-    elseif eng.debuffFrames() > 0 then ds = "|cff55ff55working on " .. eng.debuffFrames() .. " frame(s), also in combat|r"
-    elseif eng.debuffWhy then ds = "|cffff7777refused|r - " .. tostring(eng.debuffWhy)
-    elseif nWait > 0 then ds = "|cffffd100waiting until auras are readable|r"
-    else ds = "|cffffd100starting...|r" end
-    lines[#lines + 1] = "|cffaaaaaaDebuff icons: " .. ds .. "|r"
-    self.list:SetText(table.concat(lines, "\n"))
+    local st1, k1
+    if not L().dispelEngine then st1, k1 = "off", "grey"
+    elseif eng.ok == false then st1, k1 = "|cffff7777not available on this client|r - " .. tostring(eng.why or ""), "red"
+    elseif (eng.built or 0) > 0 then st1, k1 = "|cff55ff55working on " .. eng.washFrames() .. " frame(s), also in combat|r" .. (nWait > 0 and (" - " .. nWait .. " waiting") or ""), "green"
+    elseif nWait > 0 then st1, k1 = "|cffffd100waiting until auras are readable (after combat / outside the instance)|r", "yellow"
+    elseif eng.why then st1, k1 = "|cffff7777refused|r - " .. tostring(eng.why), "red"
+    else st1, k1 = "|cffffd100starting...|r", "yellow" end
+    local st2, k2
+    if not L().hots then st2, k2 = "off", "grey"
+    elseif eng.ok == false then st2, k2 = "|cffff7777not available on this client|r", "red"
+    elseif eng.hotFrames() > 0 then st2, k2 = "|cff55ff55working on " .. eng.hotFrames() .. " frame(s), also in combat|r", "green"
+    elseif eng.hotWhy then st2, k2 = "|cffff7777refused|r - " .. tostring(eng.hotWhy), "red"
+    elseif nWait > 0 then st2, k2 = "|cffffd100waiting until auras are readable|r", "yellow"
+    else st2, k2 = "|cffffd100starting...|r", "yellow" end
+    local st3, k3
+    if not L().debuffs then st3, k3 = "off", "grey"
+    elseif eng.ok == false then st3, k3 = "|cffff7777not available on this client|r", "red"
+    elseif eng.debuffFrames() > 0 then st3, k3 = "|cff55ff55working on " .. eng.debuffFrames() .. " frame(s), also in combat|r", "green"
+    elseif eng.debuffWhy then st3, k3 = "|cffff7777refused|r - " .. tostring(eng.debuffWhy), "red"
+    elseif nWait > 0 then st3, k3 = "|cffffd100waiting until auras are readable|r", "yellow"
+    else st3, k3 = "|cffffd100starting...|r", "yellow" end
+    local s = self.status
+    s.tip = { "Game-drawn debuffs: " .. st1, "Heal-over-time timers: " .. st2, "Debuff icons: " .. st3 }
+    s.kinds = { k1, k2, k3 }
+    for i, k in ipairs(s.kinds) do local c = DOT[k]; s.dots[i]:SetColorTexture(c[1], c[2], c[3], 1) end
   end
 end
-
 
 -- Raid tab: raid-mode frames and the four ways to pick ranks on small frames (mix any of them)
 local function buildRaid(p)
@@ -7270,6 +7429,13 @@ local function searchSettings(q)
   local seen = {}
   local function visit(f, i, pane, depth)
     if depth > 12 or #out >= 60 then return end
+    -- r66: a control's older / longer name (haSearch) is found too (the Auras page got shorter labels)
+    local al = type(f) == "table" and rawget(f, "haSearch")
+    if type(al) == "string" and #al <= 80 and al:lower():find(q, 1, true) and not seen[i .. ":" .. al] and shownUpTo(f, pane) then
+      seen[i .. ":" .. al] = true
+      out[#out + 1] = { text = al, tab = i, tabName = TABNAMES and TABNAMES[i] or tostring(i), obj = f.label or f }
+      if #out >= 60 then return end
+    end
     local regs = { pcall(function() return f:GetRegions() end) }
     for j = 2, #regs do
       local r = regs[j]
@@ -7336,7 +7502,7 @@ local function goToHit(hit)
   flashBox:SetFrameLevel((win:GetFrameLevel() or 1) + 50)
   flashBox:ClearAllPoints()
   flashBox:SetPoint("TOPLEFT", from, "TOPLEFT", -5, 4)
-  flashBox:SetPoint("BOTTOMRIGHT", obj, "BOTTOMRIGHT", 5, -4)
+  flashBox:SetPoint("BOTTOMRIGHT", from, "BOTTOMRIGHT", 5, -4)   -- r66: round the whole control (was the label's corner)
   flashBox.left = 2
   flashBox:SetAlpha(1); flashBox:Show()
   flashBox:SetScript("OnUpdate", function(self, el)
@@ -7365,6 +7531,11 @@ local function buildSearch()
   list:Hide()
   list.rows = {}
   win.searchList = list
+  -- r66: closed once the box lost its focus and the mouse isn't over the list (it stayed open when the
+  -- mouse was over it at that moment and then left)
+  local function close() if not (box.HasFocus and box:HasFocus()) and not (list.IsMouseOver and list:IsMouseOver()) then list:Hide() end end
+  local function soon() if C_Timer and C_Timer.After then C_Timer.After(0.2, close) else close() end end
+  list.tryClose = close
   local function show(hits)
     for _, r in ipairs(list.rows) do r:Hide() end
     local n = max(1, #hits)
@@ -7378,6 +7549,7 @@ local function buildSearch()
         r.text = UI:Text(r, "", "small"); r.text:SetPoint("LEFT", 6, 0); r.text:SetPoint("RIGHT", -6, 0); r.text:SetJustifyH("LEFT")
         if r.text.SetWordWrap then r.text:SetWordWrap(false) end
         r:SetScript("OnClick", function(self) if self.hit then goToHit(self.hit); list:Hide(); box:ClearFocus() end end)
+        r:SetScript("OnLeave", soon)                 -- r66: (the rows take the mouse: leaving the list goes through them)
         list.rows[i] = r
       end
       local h = hits[i]
@@ -7394,17 +7566,15 @@ local function buildSearch()
     show(searchSettings(t))
   end)
   box:HookScript("OnEscapePressed", function() list:Hide() end)
-  box:HookScript("OnEditFocusLost", function()
-    local function close() if not (list.IsMouseOver and list:IsMouseOver()) then list:Hide() end end
-    if C_Timer and C_Timer.After then C_Timer.After(0.2, close) else close() end
-  end)
+  box:HookScript("OnEditFocusLost", soon)
+  list:SetScript("OnLeave", soon)
   win:HookScript("OnHide", function() list:Hide() end)
 end
 
 -- r57: a new profile in use: everything that read the old settings is worked out again
 S.HAP.applied = function()
   -- settings that switch whole parts on or off follow the profile too
-  if L().on and not anchor and not combat() then pcall(buildFrames) end
+  if L().on and not anchor and not combat() and classMode() ~= "off" then pcall(buildFrames) end   -- r66: not for a class with nothing to cast
   local wantEui = L().eui and true or false
   if S.HAX and (S.HAX.installed and true or false) ~= wantEui then
     local ok, done = pcall(S.HAX.set, wantEui)
@@ -7432,7 +7602,7 @@ end
         if not k then return end
         if root.CreateDivider then root:CreateDivider() end
         root:CreateCheckbox("HealAssist: treat as tank", function() return store().tanks[k] and true or false end, function()
-          S.HARL.mark(k, not store().tanks[k])
+          S.HARL.mark(k, not store().tanks[k], type(ctx.unit) == "string" and ctx.unit or nil)
           refreshAll(); S:RefreshHealAssist()
         end)
       end)
@@ -7457,9 +7627,9 @@ function S.HAP.build(p)
   end
   p.use = UI:Dropdown(c, 220, function() return opts(false) end, nil, function(v)
     if combat() then S:Print("HealAssist: after this fight."); p:Refresh() return end
-    P.use(v)
+    local okU = P.use(v)
     local now = store().profLoaded
-    if now ~= v then S:Print("HealAssist: \"" .. v .. "\" is this character's profile now; \"" .. now .. "\" stays in use while the switch-by-itself rule for this group size says so.") end
+    if okU and now ~= v then S:Print("HealAssist: \"" .. v .. "\" is this character's profile now; \"" .. now .. "\" stays in use while the switch-by-itself rule for this group size says so.") end
     p:Refresh()
   end)
   p.use:SetPoint("TOPLEFT", 170, y); y = y - 32
@@ -7591,14 +7761,22 @@ function S.HAP.build(p)
     local me = P.me()
     self.useLbl:SetText("In use" .. (me and (" on " .. (me:match("^(.-)%-") or me)) or "") .. ":")
     self.use:SetValue(cur)
-    local lines = {}
-    for _, n in ipairs(P.names()) do
+    -- r66: at most 6 lines; the profile in use is always one of them; "..." only when some are left out
+    local lines, names = {}, P.names()
+    local shown = {}
+    for i = 1, min(6, #names) do shown[i] = names[i] end
+    if #names > 6 then
+      local inList = false
+      for i = 1, 6 do if shown[i] == cur then inList = true end end
+      if not inList then shown[6] = cur end
+    end
+    for _, n in ipairs(shown) do
       local who = P.users(n)
       local tag = (#who > 0) and table.concat(who, ", ") or "|cff777777not picked by a character|r"
       if n == "Default" then tag = tag .. " |cff777777(new characters start here)|r" end
       lines[#lines + 1] = (n == cur and "|cffffd100> " or "|cffffffff  ") .. n .. "|r  |cffaaaaaa- " .. tag .. "|r"
-      if #lines >= 6 then lines[#lines + 1] = "|cff777777  ...|r" break end
     end
+    if #names > 6 then lines[#lines + 1] = "|cff777777  ... (" .. (#names - 6) .. " more in the menu above)|r" end
     self.list:SetText(table.concat(lines, "\n"))
     self.bRename:SetEnabled(cur ~= "Default"); self.bDelete:SetEnabled(cur ~= "Default")
     local a = P.auto() or {}
@@ -7616,6 +7794,7 @@ local function build()
   -- sections go down the left as in Questicus' big window, the search box on top of them; the pages keep their size
   local navW = UI.NavTabs and 150 or 0
   win = UI:Window("CC_HealAssist", "HealAssist", W + navW, navW > 0 and (H - 36) or H)
+  S.HAPaneH = navW > 0 and (H - 36 - 34) or (H - 70)   -- r66: a page's height (window minus the header): pages must fit
   local names = { "Clicks", "Ranks", "Frames", "Auras", "Raid", "Profiles" }
   local builders = { buildClicks, buildRanks, buildLook, buildDispels, buildRaid, S.HAP.build }
   for i = 1, #names do
@@ -7623,7 +7802,14 @@ local function build()
     if navW > 0 then p:SetPoint("TOPLEFT", navW, -34) else p:SetPoint("TOPLEFT", 0, -70) end
     p:SetPoint("BOTTOMRIGHT", 0, 0)
     p:Hide()
-    builders[i](p)
+    -- r66: one page that can't be built (a bad import) must not break the whole window: it's saved and said
+    local ok, err = pcall(builders[i], p)
+    if not ok then
+      p.Refresh = nil
+      pcall(S.HANoteErr, nil, err)
+      local t = UI:Text(p, "|cffff7777This page couldn't be built (the error is saved). The other pages work.|r", "small")
+      t:SetPoint("TOPLEFT", 14, -10)
+    end
     panes[i] = p
   end
   win.pages = panes
@@ -7768,7 +7954,7 @@ hotReportBody = function(out)
   for k, c2 in pairs(counts) do parts[#parts + 1] = k .. "=" .. c2 end
   out("roles in the group: %s", table.concat(parts, ", "))
 end
-S:AddCommand("heal", "[layout|edit|check|test|preview|ladder|spells|hots]", "HealAssist: healing frames with click casting and rank click areas", function(rest)
+S:AddCommand("heal", "[layout|edit|check|tanks|test|preview|ladder|spells|hots]", "HealAssist: healing frames with click casting and rank click areas", function(rest)
   rest = S.Trim(rest or ""):lower()
   if rest == "preview" then S.HealAssistTest() return end
   if rest == "layout" or rest == "move" then S.HAG.layout() return end
@@ -7779,11 +7965,36 @@ S:AddCommand("heal", "[layout|edit|check|test|preview|ladder|spells|hots]", "Hea
   if rest == "test" then
     local l = L()
     if combat() then S:Print("HealAssist: change the test frame after combat.") return end
+    if not l.selfTest and classMode() == "off" then S.HAOffLine() return end   -- r66: no frames to test with
     l.selfTest = not l.selfTest
     if l.selfTest then l.on = true end
     if not anchor then buildFrames() else applyLayout() end
     S:Print("HealAssist test frame " .. (l.selfTest and "|cff55ff55on|r - heal yourself on the TEST frame (move the frames with " .. CMD .. " layout)." or "|cffff7777off|r."))
     S:RefreshHealAssist()
+    return
+  end
+  -- r67: who counts as a tank here, and why (also saved as healAssist.tankReport for a bug report)
+  if rest == "tanks" then
+    local units = {}
+    if IsInRaid and IsInRaid() then for i = 1, 40 do units[#units + 1] = "raid" .. i end
+    else units[1] = "player"; for i = 1, 4 do units[#units + 1] = "party" .. i end end
+    local rep = { at = date and date("%Y-%m-%d %H:%M") or "", rev = REV, inInstance = select(1, try(IsInInstance)) and true or false, rows = {} }
+    S:Print("HealAssist - who counts as a tank (and why):")
+    for _, u in ipairs(units) do
+      local ex = try(UnitExists, u)
+      if isSecret(ex) or ex then
+        local nm = try(UnitName, u)
+        local nameOk = type(nm) == "string" and not isSecret(nm)
+        local gOk = S.HARL.guid(u) ~= nil
+        local ok, r = pcall(UnitGroupRolesAssigned or function() return nil end, u)
+        local role = (ok and isSecret(r)) and "hidden" or tostring(ok and r or "?")
+        local why = S.HARL.why(u)
+        rep.rows[#rep.rows + 1] = { unit = u, name = nameOk, id = gOk, role = role, tank = why or false }
+        S:Print(string.format("  %s: name %s, player id %s, role %s -> %s", u, nameOk and "readable" or "hidden", gOk and "readable" or "hidden", role,
+          why and ("|cff55ff55tank|r (" .. why .. ")") or "not a tank"))
+      end
+    end
+    store().tankReport = rep
     return
   end
   if rest == "check" then
@@ -7813,9 +8024,8 @@ S:AddCommand("heal", "[layout|edit|check|test|preview|ladder|spells|hots]", "Hea
       local bu = b:GetAttribute("unit")
       if b:IsVisible() and bu then
         local pm, rm = S.HealAssistProbe(b), missingPct(bu)
-        print(string.format("  probe %s: measures %s missing (game: %s)%s", tostring(try(UnitName, bu) or bu),
-          pm and string.format("%.1f%%", pm) or "?", rm and string.format("%.1f%%", rm) or "?",
-          b:GetAttribute("ha-last") and ("  last combat click: " .. tostring(b:GetAttribute("ha-last"))) or ""))
+        print(string.format("  probe %s: measures %s missing (game: %s)", tostring(try(UnitName, bu) or bu),
+          pm and string.format("%.1f%%", pm) or "?", rm and string.format("%.1f%%", rm) or "?"))
       end
     end
     return

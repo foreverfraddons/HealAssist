@@ -1,6 +1,11 @@
 -- Mock harness for HealAssist.lua (texlua / Lua 5.3)
 wipe = wipe or function(t) for k in pairs(t) do t[k] = nil end return t end
 local errors = 0
+-- a secure snippet's text as a function with its own environment (Lua 5.1: loadstring + setfenv; 5.2+: load)
+local function loadIn(src, name, env)
+  if setfenv and loadstring then local fn = assert(loadstring(src, name)); setfenv(fn, env); return fn end
+  return assert(load(src, name, "t", env))
+end
 local function check(cond, msg) if not cond then errors = errors + 1; print("FAIL: " .. msg) else print("ok   " .. msg) end end
 -- r50: a target / menu click other than plain-left target is a macro "/click <proxy>"; the proxy
 -- (a hidden SecureActionButton on the frame) does the action for the frame's person
@@ -49,8 +54,8 @@ local function newFrame(kind, name, parent, template)
   -- r47: regions / children are tracked so the settings search can walk the window
   function f:CreateTexture() local t = newFrame("Texture"); t.__parent = self; self.__regs = self.__regs or {}; table.insert(self.__regs, t); return t end
   function f:CreateFontString() local fs = newFrame("FontString"); fs.__parent = self; self.__regs = self.__regs or {}; table.insert(self.__regs, fs); function fs:SetText(t) if not self.__font and not self.__nofontok then error("FontString:SetText(): Font not set") end self.__text = t end; local sf = fs.SetFont; function fs:SetFont(...) self.__font = true; if sf then return sf(self, ...) end return true end; function fs:SetFontObject() self.__font = true end; function fs:GetText() return self.__text end; return fs end
-  function f:GetRegions() return table.unpack(self.__regs or {}) end
-  function f:GetChildren() return table.unpack(self.__kidlist or {}) end
+  function f:GetRegions() return (table.unpack or unpack)(self.__regs or {}) end
+  function f:GetChildren() return (table.unpack or unpack)(self.__kidlist or {}) end
   function f:GetObjectType() return self.__kind end
   function f:SetText(t) self.__text = t end
   function f:GetText() return self.__text end
@@ -116,7 +121,7 @@ local function newFrame(kind, name, parent, template)
       if opts and opts.initializeFrame then opts.initializeFrame(btn) end
       return true
     end
-    function f:GetChildren() return table.unpack(self.__kids2) end
+    function f:GetChildren() return (table.unpack or unpack)(self.__kids2) end
     function f:SetAuraGroupCandidateFilters(k, cf) self.__gcand = cf; self.__order = (self.__order or "") .. "C" end
     function f:SetAuraGroupMaxFrameCount(k, n) self.__gmax = n; self.__order = (self.__order or "") .. "M" .. n end
     function f:SetUnit(u) self.__unit = u; self.__fullAfterUnit = false end
@@ -226,7 +231,14 @@ S.printed = {}
 function S:Print(m) S.printed[#S.printed + 1] = tostring(m); print("[CC] " .. tostring(m)) end
 function S.Trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 function S:ModuleRev(n, r) S.rev = r end
-local function fire(e, ...) for _, fn in ipairs(events[e] or {}) do local ok, err = xpcall(fn, debug.traceback, e, ...); if not ok then error(err) end end end
+-- (Lua 5.1's xpcall passes no arguments: the handler is called through a closure)
+local function fire(e, ...)
+  local args = { n = select("#", ...), ... }
+  for _, fn in ipairs(events[e] or {}) do
+    local ok, err = xpcall(function() return fn(e, (table.unpack or unpack)(args, 1, args.n)) end, debug.traceback)
+    if not ok then error(err) end
+  end
+end
 local function listen(m) for _, fn in ipairs(listeners[m] or {}) do fn() end end
 
 local UI = { ICON = setmetatable({}, { __index = function(_, k) return "i_" .. k end }) }
@@ -260,7 +272,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 65, "revision line registered")
+check(S.rev == 67, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -421,7 +433,7 @@ local function click(btnFrame, button)
   -- every wrapped OnClick, the newest first (as the game runs wrappers)
   local list = btnFrame.__clicks or { btnFrame.__wrap }
   for i = #list, 1, -1 do
-    local fn = assert(load(list[i], "snippet", "t", env))
+    local fn = loadIn(list[i], "snippet", env)
     local ok, err = xpcall(fn, debug.traceback); if not ok then print(err) end
   end
 end
@@ -435,7 +447,11 @@ units.party1.hp = 880                -- 12% missing
 fire("UNIT_HEALTH", "party1")       -- feeds the probe bar
 click(b, "LeftButton")
 check(b.__attr.spell1 == 939 and b.__attr["ha-last"] == nil, "r47: no live rank - a combat click keeps the fallback rank, got " .. tostring(b.__attr.spell1))
-check(_G.CC_HealAssistSecure.__attr["ha-live"] == false, "r47: live rank switched off for good")
+do  -- r66: the old live-rank snippet is gone: no click wrap on a frame reads ha-live, one OnClick wrap (the revive)
+  local liveBody, wraps = false, #(b.__clicks or {})
+  for _, body in ipairs(b.__clicks or {}) do if tostring(body):find("ha-live", 1, true) then liveBody = true end end
+  check(not liveBody and wraps == 1, "r66: live rank gone for good - one OnClick wrap per frame (" .. wraps .. "), none reads ha-live")
+end
 check(b.__attr["ha-k-1"] == nil and b.__attr["ha-k-2"] == nil, "r47: no live-rank attributes on the clicks")
 mods.shift = true; click(b, "LeftButton"); mods.shift = false
 check(b.__attr["shift-spell1"] == 939, "max binding untouched by snippet")
@@ -810,6 +826,69 @@ for _ = 1, 5 do S.HealAssistAuraWatch(b4) end
 check(S.HealAssistEngine.hotFail and made <= 1, "refused group: tried once (" .. made .. " container), then stops")
 CreateFrame = realCF
 S.HealAssistEngine.hotFail, S.HealAssistEngine.hotWhy = nil, nil
+-- r66 (B1): aura watchers
+do
+  local E2 = S.HealAssistEngine
+  -- (5) a refused row: its holder goes too (b4's rows above were refused)
+  local holders, hid = 0, 0
+  realCF = CreateFrame
+  CreateFrame = function(kind, ...) local f = realCF(kind, ...); if kind == "AuraContainer" then f.AddAuraGroup = function() error("no groups") end; local sp = f.SetParent; f.SetParent = function(self2, h) sp(self2, h); holders = holders + 1; if not rawget(h, "__shownWatch") then h.__shownWatch = true end end end return f end
+  local hb = header.__kids[6]
+  hb.haHots, hb.haHotsSig, hb.haHotsBy = nil, nil, nil
+  S.HealAssistAuraWatch(hb)
+  CreateFrame = realCF
+  local held
+  for _, f in ipairs(frames) do if f.__kind == "AuraContainer" and f.haHolder and f.__gopts == nil and f.haKey == "hahots" and f.__parent == f.haHolder and f.haHolder.__parent == hb then held = f.haHolder end end
+  check(holders >= 1 and held and not held.__shown, "r66: a refused timer row's holder is hidden (no empty holder left on the frame)")
+  E2.hotFail, E2.hotWhy = nil, nil
+  -- (1) a first try while auras are closed, then open: the timer row is built (r65: never, b.haHots nil error)
+  local fb = header.__kids[7]
+  fb.haHots, fb.haHotsSig, fb.haHotsBy = nil, nil, nil
+  C_Secrets = { ShouldAurasBeSecret = function() return true end }
+  S.HealAssistAuraWatch(fb)
+  C_Secrets = nil
+  E2.waiting[fb] = nil
+  S.HealAssistAuraWatch(fb)
+  check(fb.haHots ~= nil and fb.haHots:IsShown(), "r66: HoT timers built after a first wait for closed auras (r65 kept the old empty signature)")
+  -- (2) refreshes with the same spells make no new rows; a new heal over time of my own = one row per frame
+  local made = 0
+  CreateFrame = function(kind, ...) local f = realCF(kind, ...); if kind == "AuraContainer" then made = made + 1 end return f end
+  local tb = b
+  S.HealAssistAuraWatch(tb)
+  local row0 = tb.haHots
+  for _ = 1, 5 do S:ShowHealAssist(); _G.CC_HealAssist:Hide(); S.HealAssistHotDirty = true; S.HealAssistAuraWatch(tb) end
+  check(made == 0 and tb.haHots == row0, "r66: opening the settings window 5x makes no new timer rows (" .. made .. " containers)")
+  local newC = {}
+  CreateFrame = function(kind, ...) local f = realCF(kind, ...); if kind == "AuraContainer" then newC[#newC + 1] = f end return f end
+  local okC = S.HealAssistAddSpell(2061)
+  S.HealAssistAuraWatch(tb); S.HealAssistAuraWatch(tb)
+  CreateFrame = realCF
+  local per, most = {}, 0
+  for _, c in ipairs(newC) do if c.haKey == "hahots" and c.haHolder then local o = c.haHolder.__parent; per[o] = (per[o] or 0) + 1; if per[o] > most then most = per[o] end end end
+  check(okC and per[tb] == 1 and most == 1 and tb.haHots ~= row0, "r66: a new spell of my own = exactly one new timer row per frame (" .. tostring(per[tb]) .. " here, at most " .. most .. ")")
+  -- (3) a refused cure-button slot: one try, then no more containers
+  local d = tb.haDispel and tb.haDispel[1]
+  check(d ~= nil, "r66: frame has a cure button for the cure-watch checks")
+  if d then
+    made = 0
+    CreateFrame = function(kind, ...) local f = realCF(kind, ...); if kind == "AuraContainer" then made = made + 1; f.AddAuraSlot = function() end end return f end
+    d.haWatch, d.haWatchSig, d.haWatchUnit = nil, nil, nil
+    for _ = 1, 10 do S.HealAssistCureWatch(tb) end
+    CreateFrame = realCF
+    check(made == 1 and E2.cureFail, "r66: a refused cure-button slot: tried once (" .. made .. " containers), then stops")
+    E2.cureFail, E2.cureWhy = nil, nil
+    -- (4) the cure types change: the old watch is let go of (no person, switched off)
+    S.HealAssistCureWatch(tb)
+    local old = d.haWatch
+    check(old and old.__unit ~= nil, "r66: cure watch rebuilt and pointed at the person")
+    local keepInfo = d.haInfo
+    d.haInfo = setmetatable({ typeList = "Magic" }, { __index = keepInfo })
+    S.HealAssistCureWatch(tb)
+    check(old and old.__unit == nil and old.__enabled == false and not old.__shown and d.haWatch ~= old, "r66: a replaced cure watch gets no person and is switched off")
+    d.haInfo = keepInfo; S.HealAssistCureWatch(tb)
+  end
+  S.HealAssistRemoveSpell(2061); S.HealAssistAuraWatch(tb)
+end
 LK.hotWho = "mine"
 fire("PLAYER_REGEN_ENABLED")
 check(header.__attr.columnSpacing == 4 + 19, "columns spaced for the outside buttons: " .. tostring(header.__attr.columnSpacing))
@@ -855,7 +934,7 @@ do
   local binds = {}
   local function run(fr, script)
     local env = setmetatable({ owner = fr.__owner or _G.CC_HealAssistSecure, self = fr }, { __index = _G })
-    local fn = assert(load(fr.__wraps[script], script, "t", env))
+    local fn = loadIn(fr.__wraps[script], script, env)
     local ok, err = xpcall(fn, debug.traceback); if not ok then print(err) end
     return ok
   end
@@ -1178,9 +1257,7 @@ do
   SAVED_OLD = kb.__attr["ha-sv-spell1"]
   kb.__attr.type1, kb.__attr.spell1 = "spell", 10395
   deadU.party1 = nil
-  local own = kb.__owner; local liveWas = own.__attr["ha-live"]; own.__attr["ha-live"] = nil   -- only the revive snippet here
   click(kb, "LeftButton")
-  own.__attr["ha-live"] = liveWas
   check(kb.__attr.spell1 == 10395 and kb.__attr["ha-sv-type1"] == nil,
     "r44: a click the addon changed meanwhile isn't overwritten by the old one: " .. tostring(kb.__attr.spell1))
   inCombat = false
@@ -1246,7 +1323,7 @@ do
   -- an old saved profile: auto click + "rank gauged before the fight"
   c.binds["|2"] = { kind = "auto", key = "LHW" }; c.combat = "keep"; c.noGuessV1 = nil; c.live = true
   fire("PLAYER_REGEN_ENABLED")
-  check(c.binds["|2"].kind == "smart" and c.combat == "max" and c.live == false, "r47: old auto click -> rank by where you click, keep -> max, live off")
+  check(c.binds["|2"].kind == "smart" and c.combat == "max" and c.live == nil, "r47: old auto click -> rank by where you click, keep -> max (r66: the old live key is dropped)")
   local kb = kid("party1")
   check(kb.__attr.spell2 == 8008, "r47: right click casts the fallback (top known LHW) on the frame: " .. tostring(kb.__attr.spell2))
   -- zones still cast by where you click (one per used rank)
@@ -1726,6 +1803,20 @@ do
   check(ef.haOrig == nil, "r52: saved originals cleared (taken fresh next time)")
   ClickCastFrames[ef] = true
   check(S.HAX.frames[ef] and ef.__attr.type1 == "spell", "r52: handed over again")
+  -- r66 (B2): the 0.3 s tick reads back what it wrote only after a write of its own
+  do
+    S.HAX.tick()
+    local store2, wrote = {}, 0
+    for k, v in pairs(ef.haMine or {}) do store2[k] = v end
+    ef.haMine = setmetatable({}, { __index = store2, __newindex = function(_, k, v) wrote = wrote + 1; store2[k] = v end })
+    S.HAX.tick()
+    check(wrote == 0, "r66: EllesmereUI tick with nothing changed reads nothing back (" .. wrote .. " remembered)")
+    ef.__attr.spell1 = "someone"; S.HAX.tick()
+    check(wrote > 0 and ef.__attr.type1 == "spell" and ef.__attr.spell1 ~= "someone", "r66: after our own write it remembers again")
+    local plainMine = {}
+    for k, v in pairs(store2) do plainMine[k] = v end
+    ef.haMine = plainMine
+  end
   -- unit-less at the pull: clicks ready
   ef.__attr.unit = nil
   S.HAX.onEvent("PLAYER_REGEN_DISABLED")
@@ -2225,7 +2316,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 65, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 67, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -2253,7 +2344,7 @@ do
   check(h.profLoaded == "Raids", "r57: importing as new doesn't switch")
   local pl = h.profiles[nn]
   check(pl.look.ed.curebtns == nil and pl.look.ed.name.x == 3 and pl.look.ed.name.s == 3 and pl.look.ed.name.col == nil and pl.look.ed.name.junk == nil, "r57: editor parts cleaned at every level")
-  check(pl.look.raid.w == 70 and pl.look.raid.h == nil and pl.look.raid.keyList[1].spell == nil and pl.look.raid.keyList[2] == nil and pl.look.weird == nil, "r57: raid settings cleaned, unknown tables dropped")
+  check(pl.look.raid.w == 70 and pl.look.raid.h == nil and pl.look.raid.keyList[1].spell == nil and pl.look.raid.keyList[2].spell == "none" and #pl.look.raid.keyList == 5 and pl.look.weird == nil, "r57: raid settings cleaned, unknown tables dropped (r66: a bad key row becomes an empty one)")
   check(pl.classes.SHAMAN.binds["|3"].key == nil and pl.classes.SHAMAN.custom[1].id == 123 and pl.classes.SHAMAN.custom[1].name == nil and #pl.classes.SHAMAN.custom == 1, "r57: clicks and own spells cleaned")
   check(pl.look.at == nil and pl.look.layouts["5"].main == nil and pl.look.layouts["5"].g1[1] == 10, "r57: a broken position left out, good ones kept")
   -- replace the profile in use: positions kept, the string's parts in place
@@ -2339,6 +2430,87 @@ do
   fire("PLAYER_REGEN_ENABLED")
   check(not tb.haTank, "r57: off the list: not a tank")
   check(RL.key("Grumba-Spiritbane") == "grumba" and RL.key("|cffGrumba") == nil and RL.key("  ") == nil, "r57: names: no realm, lower case, no colour codes")
+  -- r67 (user: "Tank profile not detecting tank role in dungeon" / "I marked treat as tank and its still not using
+  -- the tank profile"): inside instances names, roles (and maybe "exists") are hidden from addons
+  do
+    local h = S.db.global.healAssist
+    local oldName, oldGUID, oldExists = UnitName, UnitGUID, UnitExists
+    local hideName, hideGUID, hideExists = false, false, false
+    UnitName = function(u) if hideName and u == "party1" then return SECRET end return oldName(u) end
+    UnitGUID = function(u) if hideGUID and u == "party1" then return SECRET end return units[u] and ("Player-1-" .. u) or nil end
+    UnitExists = function(u) if hideExists and u == "party1" then return SECRET end return oldExists(u) end
+    local hideRole = false
+    UnitGroupRolesAssigned = function(u) if hideRole then return SECRET end return roles[u] or "NONE" end
+    -- (1) a role the game showed outside is used inside
+    roles.party1 = "TANK"; fire("PLAYER_REGEN_ENABLED")
+    check(tb.haTank and RL.why("party1") == "role", "r67: a readable tank role")
+    hideName, hideRole, hideExists = true, true, true
+    fire("PLAYER_REGEN_ENABLED")
+    check(tb.haTank and RL.why("party1") == "seen", "r67: inside (name, role and 'exists' hidden): the role it showed outside (" .. tostring(RL.why("party1")) .. ")")
+    check(not other.haTank, "r67: the others still aren't")
+    -- (2) a readable "no role" replaces a remembered tank
+    hideName, hideRole, hideExists = false, false, false
+    roles.party1 = "NONE"; fire("PLAYER_REGEN_ENABLED")
+    hideName, hideRole = true, true; fire("PLAYER_REGEN_ENABLED")
+    check(not tb.haTank, "r67: a role it later showed as none counts, not the old one")
+    -- (3) "treat as tank" from the menu (the menu has the name; the frame doesn't, inside): matched by player id
+    RL.mark("Grumbatank", true, "party1"); fire("PLAYER_REGEN_ENABLED")
+    check(tb.haTank and RL.why("party1") == "id", "r67: a mark made from the menu matches by player id where the name is hidden (" .. tostring(RL.why("party1")) .. ")")
+    RL.mark("Grumbatank", false, "party1"); fire("PLAYER_REGEN_ENABLED")
+    check(not tb.haTank and next(h.tankIds) == nil, "r67: and unmarking drops the id too")
+    -- (3b) a mark by name (typed, or made before r67): its player id is learnt while the name reads
+    hideName, hideRole = false, false
+    RL.mark("Grumbatank", false, "party1")
+    local realName = UnitName("party1")
+    RL.mark(realName, true); fire("PLAYER_REGEN_ENABLED")
+    hideName, hideRole = true, true; fire("PLAYER_REGEN_ENABLED")
+    check(tb.haTank and RL.why("party1") == "id", "r67: a name mark keeps working inside: its id was learnt outside (" .. tostring(RL.why("party1")) .. ")")
+    RL.mark(realName, false); fire("PLAYER_REGEN_ENABLED")
+    check(not tb.haTank and next(h.tankIds) == nil, "r67: unmarking the name drops the learnt id")
+    -- a slot mark only for party / raid slots
+    hideGUID = true
+    RL.mark("Grumbatank", true, "nameplate3"); RL.mark("Grumbatank", false)
+    check(next(RL.units) == nil, "r67: no slot marks for nameplates / focus")
+    hideGUID = false
+    -- a remembered role older than 4 hours doesn't count
+    hideName, hideRole = false, false; roles.party1 = "TANK"; fire("PLAYER_REGEN_ENABLED")
+    for _, e in pairs(h.roleSeen) do e[2] = (time() - 5 * 3600) end
+    hideName, hideRole = true, true; fire("PLAYER_REGEN_ENABLED")
+    check(not tb.haTank, "r67: a role seen more than 4 hours ago doesn't count")
+    hideName, hideRole = false, false; fire("PLAYER_REGEN_ENABLED")      -- (read TANK again now)
+    hideName, hideRole = true, true; fire("PLAYER_REGEN_ENABLED")
+    check(tb.haTank and RL.why("party1") == "seen", "r67: read again just now: the 4 hours start over")
+    roles.party1 = "NONE"
+    -- (4) nothing readable at all: this session, the frame's slot
+    hideGUID = true
+    RL.mark("Grumbatank", true, "party1"); fire("PLAYER_REGEN_ENABLED")
+    check(tb.haTank and RL.why("party1") == "slot", "r67: no name and no id readable: the slot it was marked in (this session)")
+    local oldN = GetNumGroupMembers
+    GetNumGroupMembers = function() return 5 end; fire("GROUP_ROSTER_UPDATE")
+    GetNumGroupMembers = function() return 4 end; fire("GROUP_ROSTER_UPDATE")
+    check(next(RL.units) == nil, "r67: someone left: the slot marks go (the slots moved)")
+    RL.mark("Grumbatank", true, "party1")
+    GetNumGroupMembers = function() return SECRET end; fire("GROUP_ROSTER_UPDATE")
+    check(next(RL.units) == nil, "r67: a hidden member count: the slot marks go too")
+    GetNumGroupMembers = oldN
+    RL.mark("Grumbatank", true, "party1")
+    RL.mark("Grumbatank", false); fire("PLAYER_REGEN_ENABLED")
+    check(not tb.haTank and next(RL.units) == nil, "r67: unmarked: slot gone")
+    -- (5) /healassist tanks says who and why, and saves it
+    hideName, hideGUID, hideRole = false, false, false
+    roles.party1 = "TANK"; fire("PLAYER_REGEN_ENABLED")
+    local pr = {}; local oldPrint = S.Print; S.Print = function(_, t) pr[#pr + 1] = t end
+    commands.heal("tanks")
+    S.Print = oldPrint
+    local rep = h.tankReport
+    local row
+    for _, r in ipairs(rep and rep.rows or {}) do if r.unit == "party1" then row = r end end
+    check(row and row.tank == "role" and row.name == true and row.role == "TANK", "r67: /healassist tanks: the report row for the tank")
+    check(#pr >= 2 and pr[1]:find("tank", 1, true), "r67: /healassist tanks prints a line per person")
+    UnitName, UnitGUID, UnitExists = oldName, oldGUID, oldExists
+    UnitGroupRolesAssigned = function(u) return roles[u] or "NONE" end
+    h.roleSeen = {}; h.tankIds = {}
+  end
   RL.reset("HW")
   check(not RL.has("HW"), "r57: tank steps dropped")
   UnitGroupRolesAssigned = oldRoles
@@ -2439,6 +2611,8 @@ do
   EW.choose(cures[1]); EW.set("x", 12)
   S.HealAssistDispelButtons(kb)
   local p1, p2 = pts[1], pts[2]
+  -- r66: an unchanged button isn't re-anchored any more: its spot is the one it was last laid out at
+  if not p2 and kb.haDispel[2] and kb.haDispel[2].haLay then local q = kb.haDispel[2].haLay; p2 = { q[1], q[2], q[3], q[4], q[5] } end
   local base1 = (LK.dispel == "left") and -2 or 2
   check(p1 and p2 and p1[4] == base1 + 12 and p2[4] == base1, "r60: the first cure button moved, the second stayed (" .. tostring(p1 and p1[4]) .. " / " .. tostring(p2 and p2[4]) .. ")")
   check(LK.ed[cures[1]].x == 12 and LK.ed[cures[2]] == nil, "r60: saved for that button only")
@@ -2581,6 +2755,730 @@ do
   check(cornered == c0 + 1, "r65: a size change does the corners again")
   l.w = w0; S.HealAssistLayout()
   S.HARD.all, S.RefreshHealAssist = realAll, realRefresh
+end
+-- r66 (B2): performance - same results, fewer calls
+do
+  inCombat = false; secretMode = false
+  local h = S.db.global.healAssist
+  local LK = h.look
+  -- store(): the defaults loop runs only after the saved tables changed
+  local src = io.open(arg[1] or "HealAssist.lua"):read("*a")
+  local loopLine, n = nil, 0
+  for line in (src .. "\n"):gmatch("([^\n]*)\n") do n = n + 1; if line:find("for k, v in pairs(LOOK) do if h.look[k] == nil", 1, true) then loopLine = n end end
+  local runs = 0
+  local function hook(_, line) if line == loopLine then runs = runs + 1 end end
+  check(loopLine ~= nil, "r66: found the look defaults loop")
+  S.HealAssistTick()
+  debug.sethook(hook, "l")
+  for _ = 1, 5 do S.HealAssistTick() end
+  debug.sethook()
+  check(runs == 0, "r66: 5 paint ticks run the look defaults loop " .. runs .. " times (was ~30 per frame per tick)")
+  -- ... and the defaults come back after P.put, an import and a profile switch
+  local P = S.HAP
+  P.put(h.profiles[h.profLoaded], { look = { w = 80 } })
+  check(S.HealAssistTick() and LK.w == 80 and LK.dispelSize == 16 and LK.hotPos ~= nil and LK.roleSize ~= nil, "r66: after P.put the look's defaults are filled in again")
+  local data = P.decode(P.export(h.profLoaded, { look = true }))
+  data.parts.look = { h = 33 }
+  P.import(data, nil)
+  check(LK.h == 33 and LK.w == 92 and LK.spacing == 4 and LK.reachCH == 12.5, "r66: after an import into the profile in use the defaults are back")
+  local keepName = h.profLoaded
+  local fresh = P.new(P.freeName("r66 fresh"))
+  P.switch(fresh)
+  check(h.look.w == 92 and h.look.dispelSize == 16 and h.look.round == 5, "r66: a switch to a fresh profile gets every default")
+  P.switch(keepName); P.delete(fresh)
+  LK = h.look; LK.h = 40; LK.w = 92
+  S.HealAssistLayout()
+  -- cure buttons: laid out once; again only when something about them changed
+  local kb = kid("party1")
+  S.HealAssistDispelButtons(kb)
+  local calls = 0
+  for _, d in ipairs(kb.haDispel or {}) do
+    for _, m in ipairs({ "SetPoint", "SetSize", "ClearAllPoints", "SetFrameLevel" }) do
+      local real = d[m]; d["__r66" .. m] = real
+      d[m] = function(...) calls = calls + 1; if real then return real(...) end end
+    end
+  end
+  S.HealAssistDispelButtons(kb)
+  check(kb.haDispel and #kb.haDispel > 0 and calls == 0, "r66: cure buttons with the same inputs: no layout calls (" .. calls .. ")")
+  LK.dispelSize = 12; S.HealAssistDispelButtons(kb)
+  check(calls > 0, "r66: a new cure button size lays them out again")
+  local c1 = calls
+  LK.dispelSize = 16; S.HealAssistDispelButtons(kb)
+  local cid = S.HAE.curePart(S.HealAssistDispelButtonsList()[1])
+  LK.ed = { [cid] = { x = 5 } }; local c2 = calls; S.HealAssistDispelButtons(kb)
+  check(calls > c2, "r66: an editor offset lays them out again")
+  LK.ed = nil; S.HealAssistDispelButtons(kb)
+  for _, d in ipairs(kb.haDispel or {}) do for _, m in ipairs({ "SetPoint", "SetSize", "ClearAllPoints", "SetFrameLevel" }) do d[m] = d["__r66" .. m] end end
+  -- headers: a second layout with nothing changed writes no header attributes
+  local heads = { header }
+  for g = 1, 8 do if S.HAG.heads[g] then heads[#heads + 1] = S.HAG.heads[g] end end
+  S.HealAssistLayout()
+  local writes = 0
+  for _, hd in ipairs(heads) do local real = hd.SetAttribute; hd.__r66 = real; hd.SetAttribute = function(...) writes = writes + 1; return real(...) end end
+  S.HealAssistLayout()
+  check(writes == 0, "r66: a second layout with nothing changed writes no header attributes (" .. writes .. ")")
+  LK.spacing = 6; S.HealAssistLayout()
+  check(writes > 0, "r66: a real change is still written (" .. writes .. ")")
+  for _, hd in ipairs(heads) do hd.SetAttribute = hd.__r66 end
+  LK.spacing = 4; S.HealAssistLayout()
+  -- other people's casts don't reach the line-of-sight code
+  local seen = 0
+  local realCast = S.HALOS.cast
+  S.HALOS.cast = function(...) seen = seen + 1; return realCast(...) end
+  fire("UNIT_SPELLCAST_SUCCEEDED", "raid3", "guid", 331); fire("UNIT_SPELLCAST_START", "raid3")
+  check(seen == 0, "r66: another player's cast doesn't reach the line-of-sight code")
+  fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 331); fire("UNIT_SPELLCAST_START", "player")
+  check(seen == 2, "r66: ours still does")
+  S.HALOS.cast = realCast
+end
+-- r66 (B3): imports are kept inside the sliders' ranges; UTF-8 safe name cuts; fold / remove fix raid hover
+-- keys; reading the Clicks tab's rank menus makes no empty clicks
+do
+  inCombat = false; secretMode = false
+  local P = S.HAP
+  local cl = P.cleanLook({ scale = 0, w = -5, perCol = 0, h = 33, orient = "diagonal", hotPos = "TOPRIGHT",
+    raid = { w = 500, keyList = { { key = "ESCAPE", spell = "main", rank = "top" }, { key = "shift-2", spell = "main", rank = "top" }, { key = "a b", spell = "main" }, { key = "shift-,", spell = "main", rank = "top" } } } })
+  check(cl.scale == 0.5 and cl.w == 50 and cl.perCol == 1 and cl.h == 33, "r66: imported scale 0 / width -5 / 0 per column are clamped to the sliders' ranges")
+  check(cl.orient == nil and cl.hotPos == "TOPRIGHT", "r66: an unknown word is dropped, a known one kept")
+  check(cl.raid.w == 140 and cl.raid.keyList[1].key == "" and cl.raid.keyList[2].key == "SHIFT-2" and cl.raid.keyList[3].key == "" and cl.raid.keyList[4].key == "SHIFT-," and #cl.raid.keyList == 5, "r66: hover keys: Escape / a bad name dropped, a real one (also punctuation) kept, 5 rows")
+  local good = P.cleanLook({ scale = 1.2, w = 100, h = 40, orient = "rows" })
+  check(good.scale == 1.2 and good.w == 100 and good.h == 40 and good.orient == "rows", "r66: a valid string is unchanged")
+  -- UTF-8: never half a letter
+  local function utf8ok(s)
+    local i, n = 1, #s
+    while i <= n do
+      local c = s:byte(i)
+      local len = c < 0x80 and 1 or (c >= 0xC2 and c <= 0xDF) and 2 or (c >= 0xE0 and c <= 0xEF) and 3 or (c >= 0xF0 and c <= 0xF4) and 4 or nil
+      if not len or i + len - 1 > n then return false end
+      for j = i + 1, i + len - 1 do local x = s:byte(j); if x < 0x80 or x > 0xBF then return false end end
+      i = i + len
+    end
+    return true
+  end
+  local cyr = "a" .. string.rep("\208\150", 30)          -- "a" + 30 x "Ж" = 61 bytes
+  local fn = P.freeName(cyr)
+  check(utf8ok(fn) and P.letters(fn) == 28, "r66: a long Cyrillic profile name is cut at 28 letters, valid UTF-8")
+  check(P.okName(string.rep("\208\150", 30)) ~= nil, "r66: 30 Cyrillic letters (60 bytes) is a fine name (32 letters at most)")
+  local data = P.decode(P.export(S.db.global.healAssist.profLoaded, { look = true }))
+  local lk = S.db.global.healAssist.look
+  lk.groupNick = { [1] = cyr }
+  local gn = P.cleanLook({ groupNick = { [1] = cyr } }).groupNick[1]
+  check(utf8ok(gn) and P.letters(gn) == 24, "r66: a group nickname is cut at 24 letters, valid UTF-8")
+  lk.groupNick = nil
+  -- fold: an own copy of Lesser Healing Wave (8004) with raid hover key 4 on it
+  local c = S.db.global.healAssist.classes.SHAMAN
+  local rc = S.HealAssistRaid.cfg()
+  table.insert(c.custom, { id = 8004, name = "My LHW" })
+  rc.keyList[4].spell = "X8004"
+  c.spells.X8004 = { th = { [1] = 0, [2] = 30 } }
+  local hadLHW = c.spells.LHW; c.spells.LHW = nil
+  S.HealAssistRemoveSpell(999999)                         -- (nothing removed: makes the spells be read again)
+  fire("PLAYER_REGEN_ENABLED")
+  local still = false; for _, e in ipairs(c.custom) do if tonumber(e.id) == 8004 then still = true end end
+  check(not still and rc.keyList[4].spell == "LHW", "r66: a folded copy moves its raid hover key to the built-in (" .. tostring(rc.keyList[4].spell) .. ")")
+  check(c.spells.X8004 == nil and type(c.spells.LHW) == "table" and c.spells.LHW.th[2] == 30, "r66: and its steps, when the built-in had none")
+  c.spells.LHW = hadLHW or c.spells.LHW
+  -- remove: a hover key on it casts nothing
+  S.HealAssistAddSpell(635); rc.keyList[2].spell = "X635"
+  S.HealAssistRemoveSpell(635)
+  check(rc.keyList[2].spell == "none", "r66: removing an own spell clears a raid hover key on it (" .. tostring(rc.keyList[2].spell) .. ")")
+  rc.keyList[2].spell = "main"; rc.keyList[4].spell = "main"
+  -- the Clicks tab's rank menus only read
+  local function count() local n = 0; for _, bd in pairs(c.binds) do if type(bd) == "table" and bd.kind == "none" and bd.key == nil then n = n + 1 end end return n end
+  local before = count()
+  local function walk(f, seen)
+    if type(f) ~= "table" or seen[f] then return end
+    seen[f] = true
+    if type(rawget(f, "options")) == "function" then pcall(f.options) end
+    for _, k in ipairs(rawget(f, "__kidlist") or {}) do walk(k, seen) end
+  end
+  walk(_G.CC_HealAssist.pages[1], {})
+  check(count() == before, "r66: reading the Clicks tab's menus makes no empty clicks (" .. (count() - before) .. " new)")
+end
+-- r66 (B4): hidden values and the curve scale
+-- (the 4 test people on the first 4 frames again)
+for i, u in ipairs(order) do local bb = header.__kids[i]; bb.__attr.unit = u; bb.__shown = true end
+do
+  inCombat = false; secretMode = false
+  local CS = S.HACurveState
+  local l = S.db.global.healAssist.look
+  local oldCB, oldHT = l.combatBadge, l.healthText
+  l.combatBadge = true
+  local realPct = UnitHealthPercent
+  -- a first build in combat (scale still 1), then the scale turns out to be 0-100 out of combat
+  CS.scale, CS.scaleChecked, CS.ok, CS.sig, CS.list = 1, nil, nil, nil, {}
+  S.HACurveScale = nil
+  inCombat = true
+  S.HealAssistTick()
+  local sig1 = CS.sig
+  UnitHealthPercent = function(u, pred, curve)
+    local f = units[u].hp / units[u].max
+    if type(curve) == "table" then return curve:Evaluate(f * 100) end
+    return f * 100
+  end
+  inCombat = false
+  S.HealAssistTick()
+  local top = 0
+  for _, cv in ipairs(CS.list) do for _, pt in ipairs(cv.curve.pts) do if pt[1] > top then top = pt[1] end end end
+  check(CS.scale == 100 and S.HACurveScale == 100 and CS.sig ~= sig1 and top > 50, "r66: curves first built in combat at 0-1 are rebuilt at 0-100 once the scale is known (" .. tostring(sig1) .. " -> " .. tostring(CS.sig) .. ")")
+  check(CS.ok ~= nil, "r66: and checked once out of combat (" .. tostring(CS.ok) .. ")")
+  -- missingPct: hidden numbers, readable percent 1 on a 0-100 client = 99% missing (r65 read it as full)
+  local rH, rM = UnitHealth, UnitHealthMax
+  UnitHealth = function() return SECRET end; UnitHealthMax = function() return SECRET end
+  UnitHealthPercent = function(u, pred, curve) if curve then return realPct(u, pred, curve) end return 1 end
+  local m = S.HealAssistMissing("party1")
+  check(m and math.abs(m - 99) < 0.01, "r66: 1% health on a 0-100 client reads 99% missing (" .. tostring(m) .. ")")
+  S.HACurveScale = 1
+  m = S.HealAssistMissing("party1")
+  check(m and math.abs(m - 0) < 0.01, "r66: on a 0-1 client 1 = full health (" .. tostring(m) .. ")")
+  UnitHealth, UnitHealthMax = rH, rM
+  -- the deficit text's "full health" curve follows the scale
+  CS.full, CS.fullScale = nil, nil
+  CS.scale = 1
+  l.healthText = "deficit"
+  local rMiss = UnitHealthMissing
+  UnitHealthMissing = function() return 140 end
+  secretMode = true
+  S.HealAssistTick()
+  local f1 = CS.full
+  CS.scale = 100
+  S.HealAssistTick()
+  local top2 = 0
+  if type(CS.full) == "table" then for _, pt in ipairs(CS.full.pts) do if pt[1] > top2 then top2 = pt[1] end end end
+  check(f1 ~= nil and CS.full ~= f1 and CS.fullScale == 100 and top2 > 50, "r66: the deficit text's full-health curve is made again for the new scale")
+  secretMode = false
+  UnitHealthMissing = rMiss
+  -- a hidden "connected" answer isn't Offline; a readable false is
+  local rC = UnitIsConnected
+  UnitIsConnected = function() return SECRET end
+  S.HealAssistTick()
+  local kb = kid("party1")
+  check(kb.status.__text ~= "Offline" and S.HealAssistMissing("party1") ~= nil, "r66: a hidden \"connected\" answer isn't Offline (" .. tostring(kb.status.__text) .. ")")
+  UnitIsConnected = function(u) return u ~= "party1" end
+  S.HealAssistTick()
+  check(kb.status.__text == "Offline", "r66: a readable \"not connected\" still is")
+  UnitIsConnected = rC
+  S.HealAssistTick()
+  UnitHealthPercent = realPct
+  CS.scale, CS.scaleChecked, CS.ok, CS.sig, S.HACurveScale = 1, nil, nil, nil, nil
+  l.combatBadge, l.healthText = oldCB, oldHT
+  -- a spell typed by name: GetSpellInfo's 7th return is the id
+  local rG, rCS = GetSpellInfo, C_Spell
+  C_Spell = nil
+  GetSpellInfo = function(x) if x == "Healing Wave" or x == 331 then return "Healing Wave", nil, 1, 0, 0, 0, 331 end return rG(x) end
+  local okA = S.HealAssistFindSpell("Healing Wave")
+  check(okA == 331, "r66: a spell found by its name through GetSpellInfo's 7th return (" .. tostring(okA) .. ")")
+  GetSpellInfo, C_Spell = rG, rCS
+end
+-- r66 (B5): frame visuals
+do
+  inCombat = false; secretMode = false
+  local h = S.db.global.healAssist
+  local LK = h.look
+  local rc = S.HealAssistRaid.cfg()
+  -- (1) in a party the raid group blocks are sized like the 10 layout (raid look), not the party look
+  rc.when = "raid"; LK.orient = "cols"
+  S.HealAssistLayout()
+  local G1 = S.HAG.kidsOf[1] and S.HAG.kidsOf[1][1]
+  local H1 = S.HAG.heads[1]
+  check(G1 and G1.__w == rc.w and G1.__h == rc.h, "r66: in a party the raid group frames have the raid size (" .. tostring(G1 and G1.__w) .. "x" .. tostring(G1 and G1.__h) .. ")")
+  check(H1 and H1.__attr.haW == rc.w and H1.__attr.haH == rc.h and H1.__attr.yOffset == -rc.spacing, "r66: and their header lays them out with the raid spacing (" .. tostring(H1 and H1.__attr.yOffset) .. ")")
+  check(header.__attr.haW == LK.w and header.__attr.yOffset == -LK.spacing, "r66: the party frames keep the party look")
+  -- (2) a tank's own switched-off top rank isn't the heavy tier rank / max hover key
+  local c = h.classes.SHAMAN
+  local hw = c.spells.HW or {}; c.spells.HW = hw
+  local keepTank = hw.tank
+  hw.tank = { th = {}, off = { [5] = true } }
+  local tankB = { haTank = "tank" }
+  local everyone = S.HealAssistRaid.tierRanks("HW")
+  local tankT = S.HARL.run(tankB, S.HealAssistRaid.tierRanks, "HW")
+  check(everyone and everyone[3] == 5, "r66: Everyone's heavy tier = the top rank (" .. tostring(everyone and everyone[3]) .. ")")
+  check(tankT and tankT[3] == 4, "r66: a tank's heavy tier skips the rank switched off for tanks (" .. tostring(tankT and tankT[3]) .. ")")
+  local again = S.HealAssistRaid.tierRanks("HW")
+  check(again and again[3] == 5, "r66: tanks and everyone else don't share the tier cache")
+  hw.tank = keepTank
+  -- (3) cure buttons on a small raid frame fit inside its height
+  known[2870] = true; S.HAP.applied()
+  local rb = newFrame("Button", nil, UIParent); rb.__w, rb.__h = 72, 24
+  local size, _, n = S.HealAssistDispelRoom(rb)
+  check(n == 2 and n * size + (n - 1) * 2 <= 24, "r66: 2 cure buttons on a 24 px frame stack inside it (" .. tostring(n * size + (n - 1) * 2) .. " px)")
+  local size2 = S.HealAssistDispelRoom(nil, 24)
+  check(size2 == size, "r66: callers laying out 24 px frames get the same size")
+  -- (4) edge mode: a cure icon made bigger in the editor doesn't overlap the next one
+  local keepEC, keepBy = LK.euiCure, LK.euiCureBy
+  LK.euiCure, LK.euiCureBy = "edge", nil
+  local ef = newFrame("Button", "EUIFrame66", UIParent); ef.__w, ef.__h = 92, 36
+  ef.haForeign = true; ef.haHp = newFrame("StatusBar", nil, ef); ef.haHp.__w, ef.haHp.__h = 90, 30
+  local list = S.HealAssistDispelButtonsList()
+  local cid1 = S.HAE.curePart(list[1])
+  local rg = S.HAE.get
+  S.HAE.get = function(cid, b, ...) if cid == cid1 then return { s = 1.5 } end return rg(cid, b, ...) end
+  S.HealAssistDispelButtons(ef)
+  S.HAE.get = rg
+  local d1, d2 = ef.haDispel[1], ef.haDispel[2]
+  local x1, w1, x2 = d1 and d1.haLay and d1.haLay[4], d1 and d1.__w, d2 and d2.haLay and d2.haLay[4]
+  check(x1 and x2 and w1 and x2 <= x1 - w1, "r66: edge icons step by their real widths (x " .. tostring(x1) .. " w " .. tostring(w1) .. ", next x " .. tostring(x2) .. ")")
+  LK.euiCure, LK.euiCureBy = keepEC, keepBy
+  known[2870] = nil; S.HAP.applied()
+  -- (5) rank marks drawn while the bar had no width are done again once it has one
+  local kb = kid("party1")
+  local rw = kb.hp.GetWidth
+  kb.hp.GetWidth = function() return 0 end
+  kb.haMarkSig = nil; S.HealAssistTick()
+  local sig0 = kb.haMarkSig
+  kb.hp.GetWidth = function() return 70 end
+  S.HealAssistTick()
+  check(sig0 == nil and kb.haMarkSig ~= nil, "r66: marks drawn on a 0 px bar aren't kept; done again (and kept) once it is 70 px (" .. tostring(sig0) .. " -> " .. tostring(kb.haMarkSig) .. ")")
+  kb.hp.GetWidth = rw
+  -- (6) letter badges on: the health text is centred on the same paint
+  rc.when = "always"; rc.badges = true
+  S.HealAssistLayout()
+  kb.haLetters = nil; kb.haHpSide = nil
+  S.HealAssistTick()
+  check(kb.haLetters and kb.haHpSide == "CENTER", "r66: letter badges: health text in the centre on the first paint (" .. tostring(kb.haHpSide) .. ")")
+  rc.when = "raid"; rc.badges = false
+  S.HealAssistLayout(); S.HealAssistTick()
+end
+-- r66 (B6): combat guards and error handling
+do
+  inCombat = false; secretMode = false
+  local h = S.db.global.healAssist
+  local T = S.HATestState
+  -- (1) the test-mode toggle refuses in a fight (every button passes nil)
+  if T.on then S.HealAssistTest(false) end
+  local n0 = #S.printed
+  inCombat = true
+  S.HealAssistTest()
+  check(not T.on and S.printed[#S.printed] and S.printed[#S.printed]:find("out of combat only", 1, true), "r66: the test-mode toggle in a fight: refused, said so (" .. tostring(T.on) .. ")")
+  inCombat = false
+  -- (2) the editor's close erroring at the pull doesn't skip the last click pass
+  local W = S.HAE.win
+  local realClose, realOn, realAll = W.close, W.on, S.HAClickAll
+  local passes = 0
+  S.HAClickAll = function(...) passes = passes + 1; return realAll(...) end
+  W.on = true; W.close = function() error("r66 test: editor close broke") end
+  fire("PLAYER_REGEN_DISABLED")
+  W.close, W.on = realClose, realOn
+  S.HAClickAll = realAll
+  local saved = false
+  for _, e in ipairs(h.errs or {}) do if tostring(e.msg):find("editor close broke", 1, true) then saved = true end end
+  check(passes == 1 and saved, "r66: an error closing the editor at the pull: the click pass still runs, the error is saved")
+  fire("PLAYER_REGEN_ENABLED")
+  -- (3) one frame whose clicks error doesn't stop the others
+  local k1, k2 = kid("player"), kid("party1")
+  local realGA = k1.GetAttribute
+  k1.GetAttribute = function(self, k) if k == "unit" then error("r66 test: broken frame") end return realGA(self, k) end
+  k2.__attr.type1 = nil
+  fire("PLAYER_REGEN_ENABLED")
+  check(k2.__attr.type1 == "spell", "r66: after the fight one broken frame doesn't stop the others' clicks")
+  k2.__attr.type1 = nil
+  fire("GROUP_ROSTER_UPDATE")
+  check(k2.__attr.type1 == "spell", "r66: the same on a roster change")
+  k1.GetAttribute = realGA
+  fire("PLAYER_REGEN_ENABLED")
+  -- (4) a test frame that errors can't stop the paint
+  S.HealAssistTest(true)
+  check(T.on, "r66: test mode on")
+  local tf = T.frames[1]
+  local realHp = tf.hp
+  tf.hp = nil
+  local okTick = S.HealAssistTick()
+  tf.hp = realHp
+  check(okTick, "r66: a test frame that errors doesn't stop the tick")
+  S.HealAssistTest(false)
+  -- (5) the TEST frame alone (main frames hidden) is still painted
+  local l = h.look
+  l.selfTest = true; S.HealAssistLayout()
+  local me = S.HealAssistSelfBtn
+  local realVis = header.IsVisible
+  header.IsVisible = function() return false end
+  local realAny = S.HAG.anyVisible
+  S.HAG.anyVisible = function() return false end
+  if me then me.__shown = true; me.__attr.unit = "player"; me.name:SetText("x") end
+  S.HealAssistTick()
+  check(me and me.name.__text == "Me", "r66: the TEST frame on its own is painted (" .. tostring(me and me.name.__text) .. ")")
+  header.IsVisible, S.HAG.anyVisible = realVis, realAny
+  l.selfTest = false; S.HealAssistLayout()
+  -- (6) at most a few error lines in chat a session; all are saved
+  local before = #S.printed
+  S.HAErrSaid = 0
+  for i = 1, 6 do S.HANoteErr(nil, "r66 storm " .. i) end
+  local said = #S.printed - before
+  local kept = 0
+  for _, e in ipairs(h.errs) do if tostring(e.msg):find("r66 storm", 1, true) then kept = kept + 1 end end
+  check(said == 4 and kept == 6, "r66: 6 different errors: 3 said + one 'more were saved' line (" .. said .. "), all 6 saved (" .. kept .. ")")
+end
+-- r66 (B7): settings window and editor
+do
+  inCombat = false; secretMode = false
+  local h = S.db.global.healAssist
+  local E, EW = S.HAE, S.HAE.win
+  -- (1) the editor's "Frames:" size: the preview's parts follow; the preview takes that size's look
+  local T = S.HATestState
+  local oldSize = T.size; T.size = 5
+  EW.open()
+  local re = 0
+  local realRe = EW.reapply
+  EW.reapply = function(...) re = re + 1; return realRe(...) end
+  EW.size.select("20")
+  check(re == 1, "r66: picking another size in the editor re-applies the preview's parts (" .. re .. ")")
+  EW.reapply = realRe
+  check(EW.pv.haMarkSig and EW.pv.haMarkSig:sub(1, 1) == ":", "r66: a Raid 20 preview has the raid look (no rank marks) while test mode is at 5 (" .. tostring(EW.pv.haMarkSig) .. ")")
+  E.pvKey = "5"; EW.size.select("5")
+  T.size = oldSize
+  -- (2) the colour picker: preview at once, the real frames 0.3 s after it stops; (3) it closes with the editor
+  local queue = {}
+  local realAfter = C_Timer.After
+  C_Timer.After = function(_, fn) queue[#queue + 1] = fn end
+  local info
+  ColorPickerFrame = newFrame("Frame", "ColorPickerFrame")
+  ColorPickerFrame.__shown = false
+  -- (like the 12.x client: it keeps swatchFunc and fires it once on opening, with the starting colour)
+  local cur = { 0.2, 0.4, 0.6 }
+  function ColorPickerFrame:SetupColorPickerAndShow(i)
+    info = i; self.swatchFunc = i.swatchFunc
+    local keep = cur; cur = { i.r, i.g, i.b }; self:Show(); i.swatchFunc(); cur = keep
+  end
+  function ColorPickerFrame:GetColorRGB() return cur[1], cur[2], cur[3] end
+  -- r66 review: just opening the picker on a part with its own colour doesn't give it white, also when the editor closes
+  EW.choose("status")
+  EW.side.col.click()
+  EW.close()
+  check(not ((E.get("status", EW.pv) or {}).col), "r66: opening the colour picker alone leaves the part on its own colour")
+  EW.open()
+  EW.choose("name")
+  local realRefresh = E.refresh
+  local real = 0
+  E.refresh = function(id, pvOnly, ...) if id == "name" and not pvOnly then real = real + 1 end return realRefresh(id, pvOnly, ...) end
+  EW.side.col.click()
+  check(info and ColorPickerFrame:IsShown(), "r66: the editor opened the colour picker")
+  info.swatchFunc(); info.swatchFunc(); info.swatchFunc()
+  check(real == 0 and EW.wait.name, "r66: dragging in the colour picker: the real frames wait (" .. real .. ")")
+  for _, fn in ipairs(queue) do fn() end
+  check(real == 1, "r66: and follow once, 0.3 s after it stops (" .. real .. ")")
+  local col = E.get("name", header.__kids[1])
+  check(col and col.col and col.col[1] == 0.2, "r66: the colour is kept")
+  E.refresh = realRefresh
+  C_Timer.After = realAfter
+  EW.close()
+  check(not ColorPickerFrame:IsShown(), "r66: closing the editor closes the colour picker it opened")
+  -- another addon's picker stays
+  ColorPickerFrame.swatchFunc = function() end; ColorPickerFrame:Show()
+  EW.open(); EW.close()
+  check(ColorPickerFrame:IsShown(), "r66: a colour picker the editor didn't open stays")
+  ColorPickerFrame:Hide(); ColorPickerFrame = nil
+  local l = h.look; l.ed = nil
+  -- (4) E.refresh works on that part's regions only, and still reaches them
+  local cls = setmetatable({}, { __index = function() return function() end end })   -- (any method: a no-op)
+  cls.GetNumPoints = function() return 0 end
+  cls.IsProtected = function() return false end
+  local function region() return setmetatable({}, { __index = cls }) end
+  local rName, rStatus = region(), region()
+  E.wrap(rName, "name", header.__kids[1]); E.wrap(rStatus, "status", header.__kids[1])
+  local hitR = {}
+  local realApply = E.apply
+  E.apply = function(r, ...) hitR[r] = true; return realApply(r, ...) end
+  E.refresh("name")
+  E.apply = realApply
+  check(E.regs[rName] and hitR[rName] and not hitR[rStatus], "r66: refreshing a part reaches its regions and only those")
+  -- (5) "working on N frame(s)" counts the shown watchers
+  local eng = S.HealAssistEngine
+  local n1 = eng.washFrames()
+  local kw = header.__kids[1].haWatch
+  if kw then kw:Hide() end
+  local n2 = eng.washFrames()
+  if kw then kw:Show() end
+  check(kw and n1 > 0 and n2 == n1 - 1, "r66: debuff colour watchers counted as shown now (" .. n1 .. " -> " .. n2 .. " after hiding one)")
+  -- (6) profile list: no "..." with nothing left out; the one in use is always listed
+  local P = S.HAP
+  local keep = h.profLoaded
+  local made = {}
+  local function clear() for _, n in ipairs(made) do P.delete(n) end; made = {} end
+  local pp = win.pages[6]
+  for _, n in ipairs(P.names()) do if n ~= "Default" and n ~= keep then P.delete(n) end end
+  local count = #P.names()
+  for i = count + 1, 6 do local n = "r66 p" .. i; P.new(n); made[#made + 1] = n end
+  pp:Refresh()
+  check(#P.names() == 6 and not pp.list:GetText():find("...", 1, true), "r66: 6 profiles: all listed, no \"...\"")
+  P.new("r66 p7"); made[#made + 1] = "r66 p7"
+  P.new("zz r66 last"); made[#made + 1] = "zz r66 last"
+  P.switch("zz r66 last")
+  pp:Refresh()
+  check(pp.list:GetText():find("zz r66 last", 1, true) and pp.list:GetText():find("...", 1, true), "r66: 8 profiles with the one in use last: it is listed, and \"...\" says some are left out")
+  P.switch(keep); clear(); pp:Refresh()
+  -- (7) the search flash box goes round the whole control; (8) the result list closes after the mouse leaves it
+  local hits = S.HealAssistSearch("Show the HealAssist frames")
+  local hit = hits[1]
+  check(hit and hit.obj:GetParent() and hit.obj:GetParent().label == hit.obj, "r66: search found a tick box label")
+  S.HealAssistSearchGo(hit)
+  local fb
+  for _, k in ipairs(win.__kidlist or {}) do if rawget(k, "edges") then fb = k end end
+  local pts = {}
+  if fb then fb.SetPoint = function(self, a, rel) pts[a] = rel end end
+  S.HealAssistSearchGo(hit)
+  check(fb and pts.TOPLEFT == hit.obj:GetParent() and pts.BOTTOMRIGHT == hit.obj:GetParent(), "r66: the flash box goes round the whole control")
+  local list = win.searchList
+  list:Show()
+  local onLeave = list:GetScript("OnLeave")
+  if onLeave then onLeave(list) end
+  check(onLeave and not list:IsShown(), "r66: the search list closes once the mouse leaves it (box not focused)")
+  -- (9) a click row with no spell yet says "Pick a spell"
+  local c = h.classes.SHAMAN
+  local keepB = c.binds["shift|4"]
+  c.binds["shift|4"] = { kind = "smart" }
+  local cp = win.pages[1]
+  if cp.Refresh then pcall(cp.Refresh, cp) end
+  local found, bad = false, false
+  local function walk(f, seen)
+    if type(f) ~= "table" or seen[f] then return end
+    seen[f] = true
+    if rawget(f, "__text") and type(f.__text) == "string" then
+      if f.__text:find("Pick a spell", 1, true) then found = true end
+      if f.__text:find("nil (not learned)", 1, true) then bad = true end
+    end
+    for _, k in ipairs(rawget(f, "__kidlist") or {}) do walk(k, seen) end
+    for _, k in ipairs(rawget(f, "__regs") or {}) do walk(k, seen) end
+  end
+  walk(cp, {})
+  check(found and not bad, "r66: a click with no spell picked says \"Pick a spell\"")
+  c.binds["shift|4"] = keepB
+  if cp.Refresh then pcall(cp.Refresh, cp) end
+  -- (10) a profile pick that was refused says nothing about it
+  local n0 = #S.printed
+  pp.use.select("r66 no such profile")
+  local said = false
+  for i = n0 + 1, #S.printed do if S.printed[i]:find("is this character's profile now", 1, true) then said = true end end
+  check(not said, "r66: a refused profile pick doesn't claim it worked")
+end
+-- r66 (B8): dead code gone, the live parts still work
+do
+  inCombat = false; secretMode = false
+  local src = io.open(arg[1] or "HealAssist.lua"):read("*a")
+  local left = {}
+  for _, w in ipairs({ "LIVE_SNIPPET", "hcValue", "rankCurve", "stepCurve", "HealAssistLiveAttrs", "liveHandlerAttrs", "ha-blind", "ha-lastm", "savePos", "local function roster", "local function near", "eachKid" }) do
+    if src:find(w, 1, true) then left[#left + 1] = w end
+  end
+  check(#left == 0, "r66: the dead live-rank / badge-curve / drag-bar code is gone (" .. table.concat(left, ", ") .. ")")
+  check(type(S.HealAssistLiveHandler) == "function" and pcall(S.HealAssistLiveHandler), "r66: S.HealAssistLiveHandler is kept as a no-op (Command Center may call it)")
+  check(S.HealAssistMeasure ~= nil and S.HealAssistProbe ~= nil, "r66: the health probes stay (missingPct measures with them)")
+  local h = S.db.global.healAssist
+  check(h.look.locked == nil and h.classes.SHAMAN.group == nil and h.classes.SHAMAN.live == nil, "r66: old setting keys (locked, group, live) are gone")
+  -- the magnifier gets no hover-key clicks of its own (over it the keys click the frame it shows)
+  local m = S.HealAssistRaid.mag
+  if m then
+    local rc = S.HealAssistRaid.cfg()
+    local keepK, keepW = rc.keys, rc.when
+    rc.keys, rc.when = true, "always"; S.HealAssistLayout()
+    for i = 1, 5 do m.__attr["ha-key" .. i] = nil; m.__attr["type-hakey" .. i] = nil end
+    m.__attr.unit = "party1"
+    S.HealAssistRaid.keyAttrs(m, "party1")
+    local any = false
+    for i = 1, 5 do if m.__attr["ha-key" .. i] or m.__attr["type-hakey" .. i] then any = true end end
+    local kb = kid("party1")
+    check(not any and kb.__attr["ha-key1"] ~= nil, "r66: the magnifier has no hover-key clicks of its own; the frames keep theirs")
+    rc.keys, rc.when = keepK, keepW; S.HealAssistLayout()
+  end
+  -- EllesmereUI off: their frames lose our hover-key clicks; the 0.3 s ticker stops
+  _G.ClickCastFrames = nil
+  local hdr = newFrame("Frame", "EUIHeader66", UIParent); hdr.__attr.showRaid = true
+  local ef = newFrame("Button", "EUIRaidFrame66", hdr); ef.__attr.unit = "party2"
+  ef.Health = newFrame("StatusBar", nil, ef); ef.Health.__w = 90; ef.Health.__h = 30
+  local cancelled = 0
+  local realNT = C_Timer.NewTicker
+  C_Timer.NewTicker = function() return { Cancel = function() cancelled = cancelled + 1 end } end
+  ClickCastFrames = {}; ClickCastFrames[ef] = true
+  local X = S.HAX
+  if X.installed then X.set(false) end
+  X.ticker = nil
+  check(X.set(true) and X.ticker ~= nil, "r66: EllesmereUI mode on, with its ticker")
+  ef.__attr["type-hakey1"], ef.__attr["spell-hakey1"] = "spell", 331
+  X.set(false)
+  check(ef.__attr["type-hakey1"] == nil and ef.__attr["spell-hakey1"] == nil, "r66: switching off clears our hover-key clicks on their frame")
+  check(cancelled == 1 and X.ticker == nil, "r66: and stops its ticker (" .. cancelled .. ")")
+  C_Timer.NewTicker = realNT
+  _G.ClickCastFrames = nil
+  -- the group blocks' buttons and the main header use the same size snippet
+  check(header.__attr.initialConfigFunction == S.HAG.INIT and S.HAG.heads[1].__attr.initialConfigFunction == S.HAG.INIT, "r66: one size snippet for every header")
+end
+-- r66 (user items 13 / 14): Prayer of Healing and Wild Growth reach = the hovered person's party around them
+do
+  inCombat = false; secretMode = false
+  if S.HealAssistTestOn() then S.HealAssistTest(false) end
+  for i, u in ipairs(order) do local bb = header.__kids[i]; bb.__attr.unit = u; bb.__shown = true end
+  fire("PLAYER_REGEN_ENABLED")
+  local l = S.db.global.healAssist.look
+  local realShift, realKey = IsShiftKeyDown, S.HealAssistReachKey
+  IsShiftKeyDown = function() return true end
+  local spell = "POH"
+  S.HealAssistReachKey = function() return spell end
+  local function lit(u) for i = 1, 4 do local f = header.__kids[i]; if f.__attr.unit == u then return f.haReachLvl end end end
+  local function hover(u) for i = 1, 4 do local f = header.__kids[i]; if f.__attr.unit == u then S.HealAssistTooltip(f) end end S.HealAssistTick() end
+  -- Prayer of Healing on the far one (200 yd from the rest): only they are lit (r65 lit your party around you)
+  hover("party3")
+  check(lit("party3") == 1 and not lit("player") and not lit("party1") and not lit("party2"), "r66: Prayer of Healing on someone far away: their party within 40 yd of them = just them")
+  hover("party1")
+  check(lit("party1") == 1 and lit("player") == 1 and lit("party2") == 1 and not lit("party3"), "r66: Prayer of Healing on the tank: the party within 40 yd of the tank")
+  -- no positions (dungeon / raid): their party in your healing range, as before
+  local realPos = UnitPosition
+  UnitPosition = function() return nil end
+  hover("party1")
+  check(lit("party1") == 1 and lit("party3") == 1 and lit("player") == 1, "r66: no positions: Prayer of Healing lights their party in your range")
+  -- Wild Growth: the same rule with its own reach; no positions = the note
+  spell = "WG"
+  hover("party1")
+  local tank = kid("party1")
+  check(not lit("player") and tank.haReach and tank.haReach.msg.__shown, "r66: no positions: Wild Growth says so")
+  UnitPosition = realPos
+  hover("party3")
+  check(lit("party3") == 1 and not lit("player"), "r66: Wild Growth on the far one: only them")
+  local keep = l.reachWG
+  l.reachWG = 6
+  hover("player")
+  check(lit("player") == 1 and lit("party1") == 1 and not lit("party2") and not lit("party3"), "r66: Wild Growth 6 yd from me: the tank (5 yd), not the rogue (8.5 yd)")
+  l.reachWG = keep
+  -- in a raid: only the hovered person's group
+  local realRaid, realN, realRoster = IsInRaid, GetNumGroupMembers, GetRaidRosterInfo
+  for i = 1, 4 do units["raid" .. i] = units[order[i]]; header.__kids[i].__attr.unit = "raid" .. i end
+  IsInRaid = function() return true end
+  GetNumGroupMembers = function() return 4 end
+  GetRaidRosterInfo = function(i) return units["raid" .. i] and units["raid" .. i].name, 0, i <= 2 and 1 or 2 end
+  spell = "POH"
+  hover("raid1")
+  check(lit("raid1") == 1 and lit("raid2") == 1 and not lit("raid3") and not lit("raid4"), "r66: in a raid: Prayer of Healing lights the hovered person's group only")
+  IsInRaid, GetNumGroupMembers, GetRaidRosterInfo = realRaid, realN, realRoster
+  for i = 1, 4 do units["raid" .. i] = nil; header.__kids[i].__attr.unit = order[i] end
+  IsShiftKeyDown, S.HealAssistReachKey = realShift, realKey
+  S.HealAssistReachLeave(kid("party1")); S.HealAssistTick()
+  -- Wild Growth's reach: 43.5 for new users, the old 15 default moves up once, a value of your own stays
+  check(S.HAP.defaults and S.HAP.defaults.reachWG == 43.5, "r66: Wild Growth reach starts at 43.5 yd")
+  l.reachWG, l.wgV2 = 15, nil; S.HAP.gen = (S.HAP.gen or 0) + 1
+  S.HealAssistTick()
+  check(l.reachWG == 43.5 and l.wgV2, "r66: the old 15 yd default becomes 43.5")
+  l.reachWG, l.wgV2 = 20, nil; S.HAP.gen = S.HAP.gen + 1
+  S.HealAssistTick()
+  check(l.reachWG == 20, "r66: a reach you set yourself stays")
+  l.reachWG = 43.5
+  check(S.HAP.cleanLook({ reachWG = 44 }).reachWG == 44, "r66: imports keep a 44 yd reach (slider goes to 45)")
+end
+-- r66 (user items 1, 2, 3, 5)
+do
+  inCombat = false; secretMode = false
+  local h = S.db.global.healAssist
+  local c = h.classes.SHAMAN
+  -- (1) rank steps refuse changes in a fight (pin drag, right-click reset, the "below" menu), like the chips
+  local rp = win.pages[2]
+  win.tabs:Select(2); rp:Refresh()
+  local key = rp.key
+  local cfg = c.spells[key]
+  local th2 = cfg.th[2]
+  local below = cfg.below
+  local pn = rp.vis.pins[2]
+  local n0 = #S.printed
+  inCombat = true
+  pn:GetScript("OnMouseDown")(pn, "LeftButton")
+  check(rp.vis.dragging == nil and S.printed[#S.printed] == "HealAssist: change ranks after the fight.", "r66: in a fight a pin can't be picked up (same message as the rank chips)")
+  pn:GetScript("OnMouseUp")(pn, "RightButton")
+  check(cfg.th[2] == th2, "r66: in a fight a right-click doesn't reset a step")
+  rp.below.select(below == "skip" and "low" or "skip")
+  check(cfg.below == below, "r66: in a fight the 'below the first step' choice doesn't change")
+  S.HealAssistSetStep(key, 2, (th2 or 10) + 7)
+  check(cfg.th[2] == th2, "r66: and steps can't be set another way either")
+  inCombat = false
+  -- a drag that runs into a fight stops there
+  GetCursorPosition = function() return 200, 0 end
+  pn:GetScript("OnMouseDown")(pn, "LeftButton")
+  check(rp.vis.dragging == pn, "r66: out of a fight the pin is picked up")
+  inCombat = true
+  pn:GetScript("OnUpdate")(pn, 0.02)
+  check(rp.vis.dragging == nil, "r66: a fight starting mid-drag drops the pin")
+  inCombat = false
+  cfg.th[2] = th2; cfg.below = below
+  -- (2) Frames tab size sliders: the setting moves at once, the frames 0.3 s after the last move
+  local fp = win.pages[3]
+  local queue = {}
+  local realAfter = C_Timer.After
+  C_Timer.After = function(_, fn) queue[#queue + 1] = fn end
+  local laid = 0
+  local realLayout = S.HAG.apply
+  S.HAG.apply = function(...) laid = laid + 1; return realLayout(...) end
+  local w0 = h.look.w
+  fp.sliders.w.change(w0 + 1); fp.sliders.w.change(w0 + 2); fp.sliders.w.change(w0 + 3)
+  check(h.look.w == w0 + 3 and laid == 0, "r66: dragging the width slider: the setting follows, the frames wait (" .. laid .. " layouts)")
+  for _, fn in ipairs(queue) do fn() end
+  check(laid == 1, "r66: one layout 0.3 s after the last move (" .. laid .. ")")
+  queue = {}
+  fp.sliders.roleSize.change(h.look.roleSize)
+  check(laid == 1 and #queue == 1, "r66: the role icon size slider waits too")
+  for _, fn in ipairs(queue) do fn() end
+  S.HAG.apply = realLayout; C_Timer.After = realAfter
+  fp.sliders.w.change(w0)
+  -- (3) "Your spells": every spell in a scrolling list, with a search box
+  for id = 7001, 7012 do S.HealAssistAddSpell(id) end
+  commands.heal("spells")
+  local cw = _G.CC_HealAssistSpells
+  local shown = 0
+  for _, row in ipairs(cw.rows) do if row.rm.__shown ~= false and row.rm.id then shown = shown + 1 end end
+  check(#cw.rows >= 12 and shown >= 12 and cw.scroll ~= nil, "r66: 12 spells of your own all listed in a scrolling list (" .. shown .. ")")
+  cw.find:SetText("spell7011")
+  local f = cw.find:GetScript("OnTextChanged"); if f then f(cw.find) end
+  shown = 0
+  local which
+  for _, row in ipairs(cw.rows) do if row.rm.__shown ~= false and row.rm.id then shown = shown + 1; which = row.rm.id end end
+  check(shown == 1 and which == 7011, "r66: the search box filters the list by name (" .. shown .. ")")
+  cw.find:SetText("zzz"); if f then f(cw.find) end
+  check(cw.empty.__shown ~= false and cw.empty.__text:find("None of your spells", 1, true), "r66: nothing matching says so")
+  cw.find:SetText(""); if f then f(cw.find) end
+  for id = 7001, 7012 do S.HealAssistRemoveSpell(id) end
+  cw:Hide()
+  -- (5) the rank ladder tooltip no longer says plain left click casts the top rank
+  local src = io.open(arg[1] or "HealAssist.lua"):read("*a")
+  check(not src:find("plain left click casts your top rank in combat", 1, true) and src:find("plain left click still casts by where you click on the bar", 1, true), "r66: the rank ladder tooltip is right about plain left click")
+end
+-- r66 (user item 4): the Auras page in two cards, fits the window; one status line with a dot each; search
+do
+  local ap = win.pages[4]
+  ap:Refresh()
+  check(S.HAPaneH == 610 and ap.bottomY and ap.bottomY > -S.HAPaneH, "r66: the Auras page ends at " .. tostring(ap.bottomY) .. " in a " .. tostring(S.HAPaneH) .. " px page")
+  check(ap.card1 and ap.card2 and ap.c1:GetParent() == ap.card1 and ap.d1:GetParent() == ap.card2, "r66: two cards, cures and timers")
+  local st = ap.status
+  check(st and #st.dots == 3 and st.tip and #st.tip == 3 and st.tip[1]:find("Game-drawn debuffs: ", 1, true) and st.tip[2]:find("Heal-over-time timers: ", 1, true) and st.tip[3]:find("Debuff icons: ", 1, true), "r66: one status line; the full status texts in its tooltip")
+  local l = S.db.global.healAssist.look
+  local keep = { l.dispelEngine, l.hots, l.debuffs }
+  l.dispelEngine, l.hots, l.debuffs = false, false, false; ap:Refresh()
+  check(st.kinds[1] == "grey" and st.kinds[2] == "grey" and st.kinds[3] == "grey" and st.tip[1]:find("off", 1, true), "r66: all off: grey dots")
+  l.dispelEngine, l.hots, l.debuffs = true, true, true
+  local eng = S.HealAssistEngine
+  local ok0 = eng.ok
+  eng.ok = false; ap:Refresh()
+  check(st.kinds[1] == "red" and st.kinds[2] == "red" and st.kinds[3] == "red", "r66: not available: red dots")
+  eng.ok = ok0; ap:Refresh()
+  check((eng.built or 0) == 0 or st.kinds[1] == "green", "r66: working: green dot (" .. tostring(st.kinds[1]) .. ")")
+  local kinds = { green = true, yellow = true, red = true, grey = true }
+  check(kinds[st.kinds[2]] and kinds[st.kinds[3]], "r66: every dot has a colour")
+  l.dispelEngine, l.hots, l.debuffs = keep[1], keep[2], keep[3]; ap:Refresh()
+  -- tooltip on the line
+  local lines = {}
+  local realTip = GameTooltip
+  GameTooltip = setmetatable({ SetOwner = function() end, AddLine = function(_, t) lines[#lines + 1] = t end, Show = function() end, Hide = function() end }, {})
+  st:GetScript("OnEnter")(st)
+  GameTooltip = realTip
+  check(#lines == 4, "r66: hovering the status line shows the 3 full texts")
+  -- the settings search still finds them
+  win.tabs:Select(4)
+  local function finds(q, tab) for _, hgt in ipairs(S.HealAssistSearch(q)) do if hgt.tab == (tab or 4) then return hgt end end end
+  check(finds("tint"), "r66: search finds 'tint' on the Auras page")
+  check(finds("Colour the bar for a debuff") and finds("Let the game draw") and finds("Most icons per frame") and finds("Button when not needed"), "r66: the old long labels are still found")
+  local hcheck = finds("Colour the bar for a debuff")
+  check(hcheck and pcall(S.HealAssistSearchGo, hcheck), "r66: and picking one works")
+  check(ap.list.__text:find("Your cures:", 1, true) and not ap.list.__text:find("\n", 1, true), "r66: your cures on one line")
+  -- a priest: the search finds Weakened Soul there
+  local realClass = UnitClass
+  UnitClass = function() return "Priest", "PRIEST" end
+  ap:Refresh()
+  check(finds("Weakened Soul"), "r66: a priest's search finds Weakened Soul on the Auras page")
+  UnitClass = realClass
+  ap:Refresh()
+  check(not finds("Weakened Soul"), "r66: (not shown to a shaman)")
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

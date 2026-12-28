@@ -82,7 +82,7 @@ local function newFrame(kind, name, parent, template)
       table.insert(self.__kids2, btn)
       if opts and opts.initializeFrame then opts.initializeFrame(btn) end
     end
-    function f:GetChildren() return table.unpack(self.__kids2) end
+    function f:GetChildren() return (table.unpack or unpack)(self.__kids2) end
     function f:SetUnit(u) self.__unit = u end
   end
   if template == "SecureHandlerBaseTemplate" then
@@ -183,7 +183,14 @@ function S:AddCommand(c, a, d, fn) commands[c] = fn end
 function S:Print(m) print("[CC] " .. tostring(m)) end
 function S.Trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 function S:ModuleRev(n, r) S.rev = r end
-local function fire(e, ...) for _, fn in ipairs(events[e] or {}) do local ok, err = xpcall(fn, debug.traceback, e, ...); if not ok then error(err) end end end
+-- (Lua 5.1's xpcall passes no arguments: the handler is called through a closure)
+local function fire(e, ...)
+  local args = { n = select("#", ...), ... }
+  for _, fn in ipairs(events[e] or {}) do
+    local ok, err = xpcall(function() return fn(e, (table.unpack or unpack)(args, 1, args.n)) end, debug.traceback)
+    if not ok then error(err) end
+  end
+end
 local function listen(m) for _, fn in ipairs(listeners[m] or {}) do fn() end end
 
 local UI = { ICON = setmetatable({}, { __index = function(_, k) return "i_" .. k end }) }
@@ -352,6 +359,129 @@ do
   for _, o in ipairs(pal.HealAssistSpellOptions()) do has[o.value] = true end
   check(has.HL and has.LOH and not has.HS and not has.PWS, "r52: Paladin: Holy Light, Lay on Hands listed; no unknown Holy Shock, no Priest spells")
   C_Spell = nil
+end
+-- r66 (B3): an imported hover-key list with 3 rows / a hole can't break the Raid tab; one page that errors
+-- doesn't take the window down
+do
+  CLASS = "SHAMAN"
+  for k in pairs(known) do known[k] = nil end
+  for _, id in ipairs({ 331, 8004, 1064 }) do known[id] = true end
+  local s3 = newS()
+  s3.db.global.healAssist = { look = { raid = { keys = true, keyList = { { key = "1", spell = "main", rank = "top" }, { key = "2", spell = "main", rank = "top" }, [4] = { key = "4", spell = "main", rank = "top" } } } } }
+  _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor, _G.CC_HealAssist = nil, nil, nil
+  assert(loadfile(FILE))("CommandCenter", s3); s3.listen("LOGIN")
+  local okW, errW = pcall(s3.ShowHealAssist, s3)
+  local win = _G.CC_HealAssist
+  local okT = okW and win and win.tabs and pcall(win.tabs.Select, win.tabs, 5)
+  check(okW and okT, "r66: saved hover keys with 3 rows and a hole: the window and its Raid tab build (" .. tostring(errW) .. ")")
+  local kl = s3.HealAssistRaid.cfg().keyList
+  check(#kl == 5 and kl[3].spell == "none" and kl[3].key == "" and kl[4].key == "4" and kl[5].spell == "none", "r66: the list is padded to 5 rows (the missing ones cast nothing)")
+  -- a page builder that errors: the others still build, the error is saved
+  local s4 = newS()
+  _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor, _G.CC_HealAssist = nil, nil, nil
+  assert(loadfile(FILE))("CommandCenter", s4); s4.listen("LOGIN")
+  s4.HAP.build = function() error("r66 test: broken page") end
+  local okB = pcall(s4.ShowHealAssist, s4)
+  local w4 = _G.CC_HealAssist
+  local allTabs = okB and w4 and w4.tabs and true
+  if allTabs then for i = 1, 6 do if not pcall(w4.tabs.Select, w4.tabs, i) then allTabs = false end end end
+  local errs = s4.db.global.healAssist.errs
+  check(allTabs and type(errs) == "table" and errs[1] and tostring(errs[1].msg):find("broken page"), "r66: one page that can't be built: the window and its other tabs still work, the error is saved")
+end
+-- r66 (B6): a class with nothing to cast gets no frames from test mode / the TEST frame / a profile switch;
+-- no secure frames are made in a fight
+do
+  local w6 = boot("WARRIOR", {})
+  w6.printed = {}
+  w6.cmd.heal("test")
+  check(_G.CC_HealAssistAnchor == nil and anyPrinted(w6, "off on this character") and not w6.db.global.healAssist.look.selfTest, "r66: Warrior + /healassist test: no frames, the off line")
+  w6.printed = {}
+  w6.HealAssistTest(true)
+  check(_G.CC_HealAssistAnchor == nil and not w6.HATestState.on and anyPrinted(w6, "off on this character"), "r66: Warrior + test mode: no frames, the off line")
+  w6.HAP.applied()
+  check(_G.CC_HealAssistAnchor == nil, "r66: Warrior + a profile switch: no frames")
+  -- buildFrames in a fight: nothing made
+  local s6 = boot("SHAMAN", { 331 })
+  _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor = nil, nil
+  local s7 = newS()
+  CLASS = "SHAMAN"
+  assert(loadfile(FILE))("CommandCenter", s7)
+  inCombat = true
+  s7.HealAssistBuildFrames()
+  check(_G.CC_HealAssistAnchor == nil, "r66: no frames are built in a fight")
+  inCombat = false
+  s7.HealAssistBuildFrames()
+  check(_G.CC_HealAssistAnchor ~= nil, "r66: they are after it")
+end
+-- r66 (B10 + Binding Heal): Penance / Light's Vigil have WoW Forever's rank ids; by-name casting falls back to
+-- the id when the spellbook has no "Rank N"; Binding Heal built in (listed once known)
+do
+  NAMES[402174] = "Penance"; NAMES[1240720] = "Penance"; NAMES[1240721] = "Penance"; NAMES[2050] = "Lesser Heal"
+  for i = 1240770, 1240774 do NAMES[i] = "Binding Heal" end
+  NAMES[1310911] = "Light's Vigil"; NAMES[1311590] = "Light's Vigil"; NAMES[635] = "Holy Light"
+  local pr = boot("PRIEST", { 2050, 402174, 1240720 })
+  local R = pr.HARK.get("PEN")
+  check(R and #R.list == 2 and R.list[1] == 1 and R.list[2] == 2 and R.max == 2, "r66: Penance ranks 1-2 from its ids")
+  local kb = _G.CC_HealAssistGroup.__kids[1]; kb.__attr.unit = "party1"; kb.__shown = true
+  local c = pr.db.global.healAssist.classes.PRIEST
+  c.binds["shift|2"] = { kind = "max", key = "PEN" }
+  pr.db.global.healAssist.look.castBy = "id"; pr.HealAssistRefreshAll()
+  check(kb.__attr["shift-spell2"] == 1240720, "r66: by id: the top Penance rank casts 1240720 (" .. tostring(kb.__attr["shift-spell2"]) .. ")")
+  pr.db.global.healAssist.look.castBy = "name"; pr.HealAssistRefreshAll()
+  check(kb.__attr["shift-spell2"] == 1240720, "r66: by name with no \"Rank N\" in the spellbook: still the id (" .. tostring(kb.__attr["shift-spell2"]) .. ")")
+  -- the spellbook does say "Rank N": by name then
+  C_SpellBook = { GetNumSpellBookSkillLines = function() return 1 end,
+    GetSpellBookSkillLineInfo = function() return { itemIndexOffset = 0, numSpellBookItems = 2 } end,
+    GetSpellBookItemInfo = function(j) return { spellID = j == 1 and 402174 or 1240720, name = "Penance" } end,
+    GetSpellBookItemName = function(j) return "Penance", "Rank " .. j end }
+  local pr2 = boot("PRIEST", { 2050, 402174, 1240720 })
+  local kb2 = _G.CC_HealAssistGroup.__kids[1]; kb2.__attr.unit = "party1"; kb2.__shown = true
+  pr2.db.global.healAssist.classes.PRIEST.binds["shift|2"] = { kind = "max", key = "PEN" }
+  pr2.db.global.healAssist.look.castBy = "name"; pr2.HealAssistRefreshAll()
+  check(kb2.__attr["shift-spell2"] == "Penance(Rank 2)", "r66: by name with \"Rank 2\" in the spellbook: Penance(Rank 2) (" .. tostring(kb2.__attr["shift-spell2"]) .. ")")
+  C_SpellBook = nil
+  -- an own copy of Penance (402174) with raid hover key 4 on it folds into the built-in one
+  CLASS = "PRIEST"
+  for k in pairs(known) do known[k] = nil end
+  for _, id in ipairs({ 2050, 402174 }) do known[id] = true end
+  local s3 = newS()
+  s3.db.global.healAssist = { classes = { PRIEST = { custom = { { id = 402174, name = "Penance" } }, binds = { ["|3"] = { kind = "smart", key = "X402174" } } } },
+    look = { raid = { keys = true, keyList = { { key = "1", spell = "main" }, { key = "2", spell = "main" }, { key = "3", spell = "main" }, { key = "4", spell = "X402174", rank = "top" }, { key = "5", spell = "group" } } } } }
+  _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor, _G.CC_HealAssist = nil, nil, nil
+  assert(loadfile(FILE))("CommandCenter", s3); s3.listen("LOGIN")
+  s3.HealAssistRefreshAll()
+  local cc = s3.db.global.healAssist.classes.PRIEST
+  check(#cc.custom == 0 and cc.binds["|3"].key == "PEN" and s3.HealAssistRaid.cfg().keyList[4].spell == "PEN", "r66: an own Penance copy folds into the built-in one, clicks and hover key 4 follow")
+  -- Light's Vigil: its casts are its ranks
+  local pal = boot("PALADIN", { 635, 1310911, 1311590 })
+  local RL = pal.HARK.get("LV")
+  check(RL and #RL.list == 2 and RL.byRank[2] == 1311590, "r66: Light's Vigil ranks from its cast ids")
+  -- Binding Heal: listed once known, with its ranks
+  local p0 = boot("PRIEST", { 2050 })
+  local has = {}
+  for _, o in ipairs(p0.HealAssistSpellOptions()) do has[o.value] = true end
+  check(not has.BH, "r66: Binding Heal not listed before it is known")
+  local p1 = boot("PRIEST", { 2050, 1240770, 1240771, 1240772 })
+  has = {}
+  for _, o in ipairs(p1.HealAssistSpellOptions()) do has[o.value] = true end
+  local RB = p1.HARK.get("BH")
+  check(has.BH and RB and RB.max == 3 and RB.byRank[3] == 1240772, "r66: Binding Heal listed once known, ranks 1-3")
+  check(p0.HEALASSIST_SPELLS and p0.HEALASSIST_SPELLS.BH and p0.HEALASSIST_SPELLS.BH.maybe and p0.HEALASSIST_SPELLS.BH.class == "PRIEST", "r66: Binding Heal is a priest 'shown once known' spell")
+end
+-- r66 (user item 4): the Auras page fits for Priests and Druids (3 cures each)
+do
+  NAMES[527] = "Dispel Magic"; NAMES[552] = "Abolish Disease"; NAMES[528] = "Cure Disease"
+  NAMES[2782] = "Remove Curse"; NAMES[2893] = "Abolish Poison"; NAMES[8946] = "Cure Poison"; NAMES[5185] = "Healing Touch"
+  for _, c in ipairs({ { "PRIEST", { 2050, 527, 552, 528 } }, { "DRUID", { 5185, 2782, 2893, 8946 } } }) do
+    local s = boot(c[1], c[2])
+    s:ShowHealAssist()
+    local win = _G.CC_HealAssist
+    local ap = win.pages[4]
+    win.tabs:Select(4)
+    check(ap.bottomY and s.HAPaneH and ap.bottomY > -s.HAPaneH, "r66: " .. c[1] .. ": the Auras page fits (ends at " .. tostring(ap.bottomY) .. " of -" .. tostring(s.HAPaneH) .. ")")
+    check(ap.list.__text:find("Your cures:", 1, true) and ap.list.__text:find("not used", 1, true), "r66: " .. c[1] .. ": cures on one line with the unused one")
+    check(ap.soul.__shown == (c[1] == "PRIEST"), "r66: " .. c[1] .. ": Weakened Soul shown to priests only")
+  end
 end
 print(errors == 0 and "ALL PASSED (modes)" or (errors .. " FAILED (modes)"))
 os.exit(errors == 0 and 0 or 1)

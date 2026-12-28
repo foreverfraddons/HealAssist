@@ -164,21 +164,63 @@ function N.Broadcast()
 end
 
 local isSecret = issecretvalue or function() return false end
-function N.OnMessage(prefix, text, channel)
+-- r66 (user-approved): a version is believed only once 2 different players reported it (one bad message made
+-- "a new version is out" show at every login). g.verSeen[version] = { [sender] = true }, kept between
+-- sessions, only for versions newer than yours; you never count yourself.
+local function senderKey(sender)
+  if type(sender) ~= "string" or isSecret(sender) or sender == "" then return nil end
+  local base = sender:match("^([^%-]+)") or sender
+  local me = UnitName and UnitName("player")
+  if type(me) == "string" and not isSecret(me) and base == me then return nil end
+  return sender:lower()
+end
+function N.Believed()
+  local g = db()
+  local best
+  for v, who in pairs(g and type(g.verSeen) == "table" and g.verSeen or {}) do
+    local n = 0
+    if type(who) == "table" then for _ in pairs(who) do n = n + 1 end end
+    if n >= 2 and N.Newer(v, S.version) and (not best or N.Newer(v, best)) then best = v end
+  end
+  return best
+end
+function N.Heard(v, sender)
+  local g = db()
+  local k = senderKey(sender)
+  if not g or not k then return end
+  g.verSeen = type(g.verSeen) == "table" and g.verSeen or {}
+  local who = type(g.verSeen[v]) == "table" and g.verSeen[v] or {}
+  g.verSeen[v] = who
+  local n = 0
+  for _ in pairs(who) do n = n + 1 end
+  if not who[k] and n < 5 then who[k] = true end   -- (2 are enough; a few kept)
+  local count = 0
+  for _ in pairs(g.verSeen) do count = count + 1 end
+  if count > 12 then                                  -- (never grows without end: the oldest go)
+    local oldest
+    for x in pairs(g.verSeen) do if not oldest or N.Newer(oldest, x) then oldest = x end end
+    g.verSeen[oldest] = nil
+  end
+end
+function N.OnMessage(prefix, text, channel, sender)
   if prefix ~= PREFIX or isSecret(text) or type(text) ~= "string" then return end
   local v = text:match("^V:(%d+%.%d+%.?%d*)$")
   if not v then return end
   local g = db()
   if N.Newer(v, S.version) then
-    if not g.newestSeen or N.Newer(v, g.newestSeen) then g.newestSeen = v end
-    tell(v)
+    N.Heard(v, sender)
+    local best = N.Believed()
+    if best then
+      if not g.newestSeen or N.Newer(best, g.newestSeen) then g.newestSeen = best end
+      tell(g.newestSeen)
+    end
   elseif N.Newer(S.version, v) and channel then
     send(channel)          -- they're behind: answer with ours so they hear about it
   end
 end
 
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX) end
-S:On("CHAT_MSG_ADDON", function(_, prefix, text, channel) N.OnMessage(prefix, text, channel) end)
+S:On("CHAT_MSG_ADDON", function(_, prefix, text, channel, sender) N.OnMessage(prefix, text, channel, sender) end)
 
 local groupWait = false
 S:On("GROUP_ROSTER_UPDATE", function()
@@ -187,8 +229,16 @@ S:On("GROUP_ROSTER_UPDATE", function()
   after(5, function() groupWait = false; local g = groupChannel(); if g then send(g) end end)
 end)
 
+-- r66: versions you have now (or older) are forgotten; a reminder believed from one player before r66 goes once
+function N.Prune()
+  local g = db()
+  if not g then return end
+  if type(g.verSeen) == "table" then for v in pairs(g.verSeen) do if not N.Newer(v, S.version) then g.verSeen[v] = nil end end end
+  if not g.verV2 then g.verV2 = true; if g.newestSeen and g.newestSeen ~= N.Believed() then g.newestSeen = nil end end
+end
 S:Listen("LOGIN", function()
   local g = db()
+  N.Prune()
   -- saw a newer version last time and still not updated: remind once
   if g.newestSeen and N.Newer(g.newestSeen, S.version) then
     after(8, function() tell(g.newestSeen) end)

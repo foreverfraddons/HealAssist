@@ -22,3 +22,9 @@ jobs:
         run: lua5.3 tests/standalone_test.lua HealAssist
       - name: Class mode tests (heal / cure / off)
         run: lua5.3 tests/mode_test.lua HealAssist/HealAssist.lua
+      - name: The same tests under Lua 5.1 (the game's Lua)
+        run: |
+          lua5.1 tests/ha_test.lua HealAssist/HealAssist.lua
+          HA_REFUSE=1 lua5.1 tests/ha_test.lua HealAssist/HealAssist.lua
+          lua5.1 tests/standalone_test.lua HealAssist
+          lua5.1 tests/mode_test.lua HealAssist/HealAssist.lua

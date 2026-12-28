@@ -7,7 +7,37 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next" },
+  { v = "next",
+    added = {
+      "HealAssist is in the game's addons menu next to the minimap: left click opens the settings, right click turns test mode on or off.",
+      "Binding Heal is built in for priests (it shows once you know it).",
+      "/healassist tanks shows who counts as a tank in your group, and why.",
+    },
+    changed = {
+      "/healassist theme is gone (the windows have their own look now).",
+      "Penance and Light's Vigil now have their WoW Forever ranks, so rank steps and \"rank by where you click\" work for them.",
+      "Rank steps can no longer be moved during a fight (as with the rank on / off buttons): the clicks couldn't follow until the fight ended.",
+      "Frames tab size sliders: your frames follow a moment after you stop dragging, so it no longer stutters in a raid.",
+      "The \"Your spells\" window lists all your own spells in a scrolling list, with a search box on top.",
+      "The Auras page is tidier and fits on every class.",
+      "Shift reach glow: Prayer of Healing and Wild Growth now light the hovered person's party (in a raid, their group) around that person, as they heal on WoW Forever. Wild Growth's reach starts at 43.5 yards (a reach you set yourself stays).",
+    },
+    fixed = {
+      "Tank steps now work in dungeons: \"Treat as tank\" marks and tank roles are recognised there too (the game hides names and roles inside instances; a role it showed outside is remembered).",
+      "Test mode can no longer be turned on during a fight (its stand-in frames swallowed your heals), and the TEST frame keeps updating in test mode. Classes with nothing to cast get the \"off on this character\" line instead of empty test frames.",
+      "A dropdown menu or are-you-sure box that is open when a fight starts now closes, and it no longer stops your movement keys.",
+      "The \"new version is out\" reminder now needs two different players to report a version, so one wrong message can't make it show at every login.",
+      "The rank ladder's tooltip no longer says a plain left click casts your top rank in a fight.",
+      "Look editor: picking another group size updates the preview at once, colour changes reach your frames once you stop picking (as the sliders do), and the colour picker closes with the editor.",
+      "Settings: the Profiles list always shows the profile in use, the search highlight goes round the whole setting and its list closes when you move away, a click with no spell says \"Pick a spell\", the Auras page counts the frames really shown, menus widen for long names, and shared profile strings say which HealAssist version made them.",
+      "Heal-over-time timers could stay missing after a /reload inside a dungeon - they show again.",
+      "A shared profile string with odd values (a frame size of 0, a broken hover-key list) can no longer break your frames or the settings window; if one settings page can't be built, the others still open.",
+      "When your own copy of a spell becomes built in, or you remove one of your spells, the raid hover keys on it follow (they kept the old spell's code).",
+      "Raid group frames now have their raid size already while you're in a party, so a raid formed during a fight doesn't show overlapping groups.",
+      "Ranks switched off for tanks are now also skipped by the raid click areas, hover keys and letter badges on a tank's frame.",
+      "Cure buttons fit on small raid frames, and cure icons made bigger in the look editor no longer overlap on EllesmereUI's frames. Rank marks and the health text are placed right from the first moment.",
+    },
+  },
   { v = "1.1.1",
     fixed = {
       "No more lag when a druid changes form: HealAssist only redoes its frames when your spells really changed, and the round corners only when a frame's size changed.",
@@ -69,7 +99,7 @@ S.Changelog = {
       "A debuff no longer hides the health: the bar gets a faint tint plus a border in the debuff's colour, so you can still see how much health is left. Bar tint strength on the Auras tab (0% = border only).",
       "Smart heal and Auto heal are gone - they guessed the rank from the person's health, which the game hides in combat. Those clicks are now \"Rank by where you click\": click where the green bar ends and that part of the bar casts its rank, also in combat. The Group heal tab is gone with them.",
       "Hovering a click area on a frame shows its edges much more clearly: a thicker gold line on both sides, easy to see on small raid frames.",
-      "The minimap button shows HealAssist's own icon when it runs on its own (inside Command Center it takes the theme colour).",
+      "The minimap button shows HealAssist's own icon.",
       "Alt + left click always targets the person now (it can't be changed on the Clicks tab). The rank ladder uses Shift and Ctrl + left click for two ranks, with plain left click casting the rank by where you click on the bar.",
       "The rank badge (R#) on the frames is gone - the game hides health in combat, so it couldn't follow there. The rank marks on the bar stay, and raid frames can still show letter badges.",
     },
@@ -85,7 +115,7 @@ S.Changelog = {
   },
   { v = "1.0.0",
     added = {
-      "HealAssist on its own: the healing frames from Command Center now come as a separate addon too. Type /healassist or click the minimap button.",
+      "HealAssist on its own: the healing frames now come as their own addon. Type /healassist or click the minimap button.",
       "Click casting on group frames: every mouse button with Shift, Ctrl or Alt can cast a heal, a fixed rank, the best rank, a group heal, target or open the menu.",
       "Rank gauging: drag the pins on the rank bar to choose which rank to cast for how much health someone is missing.",
       "Rank zones: click along a health bar to cast the rank that fits that much health - also in combat.",

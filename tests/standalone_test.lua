@@ -82,7 +82,7 @@ local function newFrame(kind, name, parent, template)
       table.insert(self.__kids2, btn)
       if opts and opts.initializeFrame then opts.initializeFrame(btn) end
     end
-    function f:GetChildren() return table.unpack(self.__kids2) end
+    function f:GetChildren() return (table.unpack or unpack)(self.__kids2) end
     function f:SetUnit(u) self.__unit = u end
   end
   if template == "SecureHandlerBaseTemplate" then
@@ -181,7 +181,7 @@ SlashCmdList = {}
 UISpecialFrames = {}
 tinsert = table.insert
 function strjoin(sep, ...) return table.concat({ ... }, sep) end
-function tostringall(...) local t = {} for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end return table.unpack(t) end
+function tostringall(...) local t = {} for i = 1, select("#", ...) do t[i] = tostring(select(i, ...)) end return (table.unpack or unpack)(t) end
 C_AddOns = { GetAddOnMetadata = function(_, k) if k == "Version" then return "1.0.0" end end }
 function CreateFont(name) local f = mock(); f.__name = name; _G[name] = f; return f end
 function GetCursorPosition() return 0, 0 end
@@ -195,8 +195,11 @@ CreateFrame = function(kind, name, parent, tpl)
     f.ScrollBar.ScrollUpButton = baseCreate("Button"); f.ScrollBar.ScrollDownButton = baseCreate("Button")
   end
   if name then _G[name] = _G[name] or f end
+  function f:RegisterEvent(e) REG[e] = REG[e] or {}; table.insert(REG[e], self) end   -- r66: events reach every frame that asked
   return f
 end
+REG = {}
+local function fireAll(e, ...) for _, f in ipairs(REG[e] or {}) do local fn = f:GetScript("OnEvent"); if fn then fn(f, e, ...) end end end
 Enum = Enum or {}
 local chatLines = {}
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) chatLines[#chatLines + 1] = m end }
@@ -225,8 +228,26 @@ check(S.HEALASSIST_SPELLS ~= nil and S.HEALASSIST_REV, "HealAssist loaded (rev "
 check(S.UI.MEDIA == "Interface\\AddOns\\HealAssist\\Media\\", "media points at the HealAssist folder")
 event(S, "ADDON_LOADED", "HealAssist")
 check(type(HealAssistDB) == "table" and S.db == HealAssistDB, "own saved settings (HealAssistDB)")
+local compart
+AddonCompartmentFrame = { RegisterAddon = function(self, info) compart = info end }
 event(S, "PLAYER_LOGIN")
 check(_G.CC_HealAssistGroup ~= nil, "healing frames built at login")
+-- r66: HealAssist in the game's addon compartment: left = settings, right = test mode (as the minimap button)
+do
+  check(compart and compart.text == "HealAssist" and type(compart.func) == "function" and compart.funcOnEnter and compart.funcOnLeave, "r66: HealAssist is in the addon compartment")
+  local tests = 0
+  local realT = S.HealAssistTest
+  S.HealAssistTest = function() tests = tests + 1 end
+  local w0 = _G.CC_HealAssist
+  if w0 then w0:Hide() end
+  compart.func(nil, { buttonName = "LeftButton" })
+  check(_G.CC_HealAssist and _G.CC_HealAssist:IsShown() and tests == 0, "r66: compartment left click opens the settings")
+  compart.func("HealAssist", "RightButton")
+  check(tests == 1, "r66: compartment right click = the minimap button's right click (test mode)")
+  S.HealAssistTest = realT
+  check(pcall(compart.funcOnEnter, Minimap) and pcall(compart.funcOnLeave, Minimap), "r66: its tooltip opens and closes")
+  _G.CC_HealAssist:Hide()
+end
 check(S.db.global.healAssist ~= nil, "settings stored under HealAssistDB.global.healAssist")
 check(S.MinimapButton ~= nil, "minimap button made")
 -- What's new
@@ -240,10 +261,29 @@ S.db.global.newsSeen = "0.9.0"
 S.News.AfterLogin()
 check(_G.HealAssist_News:IsShown(), "opens again after an update")
 check(S.News.Newer("1.0.10", "1.0.9") and not S.News.Newer("1.0.0", "1.0.0") and S.News.Newer("1.1.0", "1.0.99"), "version compare")
-S.News.OnMessage("HealAssist", "V:1.0.5", "GUILD")
-check(S.db.global.newestSeen == "1.0.5", "hears about a newer version from guild / group")
-S.News.OnMessage("HealAssist", "V:0.5.0", "GUILD")
-check(S.db.global.newestSeen == "1.0.5", "an older version doesn't count")
+-- r66: a newer version is believed once 2 different players reported it (you never count; nor one player twice)
+S.db.global.newestSeen, S.db.global.verSeen = nil, nil
+S.News.OnMessage("HealAssist", "V:9.9.9", "GUILD", "Spoofer-Realm")
+S.News.OnMessage("HealAssist", "V:9.9.9", "GUILD", "Spoofer-Realm")
+check(S.db.global.newestSeen == nil, "r66: one player saying 9.9.9 (twice) isn't believed")
+S.News.OnMessage("HealAssist", "V:1.0.5", "GUILD", "Alpha-Realm")
+S.News.OnMessage("HealAssist", "V:1.0.5", "GUILD", "Me")
+check(S.db.global.newestSeen == nil, "r66: your own message doesn't count as a second player")
+S.News.OnMessage("HealAssist", "V:1.0.5", "GUILD", "Beta-Realm")
+check(S.db.global.newestSeen == "1.0.5", "hears about a newer version from guild / group (r66: from 2 players)")
+S.News.OnMessage("HealAssist", "V:1.0.7", "GUILD", "Gamma-Realm")
+check(S.db.global.newestSeen == "1.0.5", "r66: a newer one from a single player doesn't win yet")
+S.News.OnMessage("HealAssist", "V:1.0.7", "PARTY", "Delta-Realm")
+check(S.db.global.newestSeen == "1.0.7", "r66: the newest version that 2 players reported wins")
+S.News.OnMessage("HealAssist", "V:0.5.0", "GUILD", "Old-Realm")
+check(S.db.global.newestSeen == "1.0.7", "an older version doesn't count")
+-- an old (pre-r66) reminder believed from one player is dropped once at login
+S.db.global.newestSeen, S.db.global.verSeen, S.db.global.verV2 = "8.8.8", nil, nil
+S.News.Prune()
+check(S.db.global.newestSeen == nil and S.db.global.verV2, "r66: an old reminder believed from one player goes once")
+S.db.global.verSeen = { ["0.0.1"] = { a = true, b = true }, ["9.0.0"] = { a = true } }
+S.News.Prune()
+check(S.db.global.verSeen["0.0.1"] == nil and S.db.global.verSeen["9.0.0"], "r66: versions you already have are forgotten")
 _G.HealAssist_News:Hide()
 SlashCmdList.HEALASSIST("news")
 check(_G.HealAssist_News:IsShown(), "/healassist news opens the patch notes")
@@ -265,7 +305,62 @@ SlashCmdList.HEALASSIST("check")
 check(#chatLines > before, "/healassist check runs HealAssist's command")
 local helpTxt = ""
 SlashCmdList.HEALASSIST("help")
-SlashCmdList.HEALASSIST("theme fel"); check(S.db.global.theme == "fel", "/healassist theme fel")
+local th0 = S.db.global.theme
+SlashCmdList.HEALASSIST("theme fel"); check(S.db.global.theme == th0, "r66: /healassist theme is gone (the theme stays as it was)")
+local helpHas = false
+do
+  local rp = print
+  print = function(...) local t = { ... }; for i = 1, select("#", ...) do if tostring(t[i]):find("healassist theme", 1, true) then helpHas = true end end end
+  SlashCmdList.HEALASSIST("help")
+  print = rp
+end
+check(not helpHas, "r66: the help no longer lists /healassist theme")
+-- r66: Look.lua menus / are-you-sure boxes pass keys on from the start, and a fight closes them
+do
+  local LK = S.HALook
+  LK.Menu(nil, { { text = "a" } })
+  local m = _G.HealAssist_LookMenu
+  local prop
+  m.SetPropagateKeyboardInput = function(_, v) prop = v end
+  LK.Menu(nil, { { text = "a" } })
+  check(prop == true, "r66: an open menu passes movement keys on (set at open, out of combat)")
+  S.UI:Confirm("Sure?", function() end)
+  local cw = _G.HealAssist_Confirm2
+  local cprop
+  cw.SetPropagateKeyboardInput = function(_, v) cprop = v end
+  S.UI:Confirm("Sure?", function() end)
+  check(cprop == true, "r66: an are-you-sure box too")
+  S.UI:Prompt("Name?", "", function() end)
+  local pw = _G.HealAssist_Prompt2
+  check(m:IsShown() and cw:IsShown() and pw and pw:IsShown(), "r66: menu, box and name box open")
+  fireAll("PLAYER_REGEN_DISABLED")
+  check(not m:IsShown() and not cw:IsShown() and not pw:IsShown(), "r66: a fight starting closes them")
+  fireAll("PLAYER_REGEN_ENABLED")
+  -- a long menu line widens the menu (the row's own string is bounded, so the full width is asked for)
+  m.rows[1].t.GetUnboundedStringWidth = function() return 300 end
+  m.rows[1].t.GetStringWidth = function() return 120 end
+  LK.Menu(nil, { { text = "a long line" } })
+  check(m.__w >= 300, "r66: the menu grows to a long line's full width (" .. tostring(m.__w) .. ")")
+  LK.CloseMenu()
+end
+-- r66: the Auras page fits the standalone window too (Questicus' look, sections down the left)
+do
+  local w = _G.CC_HealAssist
+  local ap = w.pages[4]
+  check(S.HAPaneH == 610 and ap.bottomY > -S.HAPaneH and ap.card1 and ap.card2, "r66: Auras page in two cards, ends at " .. tostring(ap.bottomY) .. " of -" .. tostring(S.HAPaneH))
+end
+-- r66: unused pictures are no longer shipped; the ones in use are there
+do
+  local function has(f) local h = io.open(DIR .. "/" .. f, "rb"); if h then h:close() return true end return false end
+  check(not has("Media/UI/noise.tga") and not has("Media/UI/ring.tga") and not has("Media/Round/e0.tga"), "r66: noise / ring / e0 textures removed")
+  check(has("Media/Round/e1.tga") and has("Media/Round/q8.tga") and has("Media/UI/rfill.tga") and has("icon.tga"), "r66: the textures in use are still there")
+end
+-- r66: an exported string carries the revision on its own too (S.rev is Command Center's)
+do
+  local P = S.HAP
+  local data = P.decode(P.export(S.db.global.healAssist.profLoaded, { look = true }))
+  check(data and data.rev == S.HEALASSIST_REV and S.rev == nil, "r66: export says HealAssist r" .. tostring(data and data.rev))
+end
 SlashCmdList.HEALASSIST("minimap"); check(S.db.global.minimap.hide == true and not S.MinimapButton:IsShown(), "/healassist minimap hides the button")
 local saw = false
 for _, l in ipairs(chatLines) do if l:find("/healassist") then saw = true end end

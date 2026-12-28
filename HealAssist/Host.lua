@@ -133,7 +133,7 @@ function S:InitDB()
 end
 
 ---------------------------------------------------------------------------
--- Slash commands: /healassist [layout|edit|check|test|preview|ladder|spells|minimap|theme]
+-- Slash commands: /healassist [layout|edit|check|test|preview|ladder|spells|minimap|news]
 ---------------------------------------------------------------------------
 S.commands = {}
 function S:AddCommand(cmd, args, desc, fn)
@@ -160,9 +160,9 @@ SlashCmdList.HEALASSIST = function(input)
     print("  |cffffff00/healassist spells|r - add your own spells")
     print("  |cffffff00/healassist check|r - list the ranks you know")
     print("  |cffffff00/healassist hots|r - heal-over-time and role check on your target")
+    print("  |cffffff00/healassist tanks|r - who counts as a tank in your group, and why")
     print("  |cffffff00/healassist minimap|r - show / hide the minimap button")
     print("  |cffffff00/healassist news|r - what's new (|cffffff00newsoff|r: don't open it after updates)")
-    print("  |cffffff00/healassist theme|r horde / classic / fel - window colours")
     return
   end
   if cmd == "minimap" then
@@ -170,17 +170,6 @@ SlashCmdList.HEALASSIST = function(input)
     m.hide = not m.hide
     if S.MinimapButton then S.MinimapButton:SetShown(not m.hide) end
     S:Print("Minimap button " .. (m.hide and "hidden" or "shown") .. ".")
-    return
-  end
-  if cmd == "theme" then
-    local t = rest:lower()
-    if S.UI and S.UI.THEMES[t] and t ~= "custom" then
-      S.db.global.theme = t
-      if S.UI.ApplyTheme then pcall(S.UI.ApplyTheme, S.UI) end
-      S:Print("Theme: " .. S.UI.THEMES[t].name .. ".")
-    else
-      S:Print("Themes: horde, classic, fel.")
-    end
     return
   end
   if cmd == "debug" then
@@ -196,6 +185,53 @@ end
 ---------------------------------------------------------------------------
 -- Minimap button: left-click settings, right-click test mode, drag to move
 ---------------------------------------------------------------------------
+-- what the minimap button (and the game's addon compartment, r66) does: left = settings, right = test mode
+function S.HAButtonClick(btn)
+  if btn == "RightButton" then
+    if S.HealAssistTest then S.HealAssistTest() end
+  elseif S.ShowHealAssist then
+    local w = _G.CC_HealAssist
+    if w and w:IsShown() then w:Hide() else S:ShowHealAssist() end
+  end
+end
+function S.HAButtonTip(owner, where, drag)
+  GameTooltip:SetOwner(owner, where or "ANCHOR_LEFT")
+  GameTooltip:AddLine("HealAssist", 0.88, 0.69, 0.29)
+  GameTooltip:AddLine("Left-click: settings", 1, 1, 1)
+  GameTooltip:AddLine("Right-click: test mode", 1, 1, 1)
+  if drag then GameTooltip:AddLine("Drag: move this button", 0.7, 0.7, 0.7) end
+  GameTooltip:Show()
+end
+-- r66 (user-approved): HealAssist in the game's addon compartment (the addons button by the minimap), on
+-- clients that have it; registered from here, so no global functions are needed
+local function mouseButton(...)
+  for i = 1, select("#", ...) do
+    local v = select(i, ...)
+    if v == "LeftButton" or v == "RightButton" then return v end
+    if type(v) == "table" and (v.buttonName == "LeftButton" or v.buttonName == "RightButton") then return v.buttonName end
+  end
+  return GetMouseButtonClicked and GetMouseButtonClicked() or "LeftButton"
+end
+local function ownerOf(...)
+  for i = 1, select("#", ...) do
+    local v = select(i, ...)
+    if type(v) == "table" and type(v.GetObjectType) == "function" then return v end
+  end
+  return _G.AddonCompartmentFrame
+end
+local function addCompartment()
+  local ac = _G.AddonCompartmentFrame
+  if S.HACompartment or type(ac) ~= "table" or type(ac.RegisterAddon) ~= "function" then return end
+  S.HACompartment = {
+    text = "HealAssist",
+    icon = "Interface\\AddOns\\HealAssist\\icon",
+    notCheckable = true,
+    func = function(...) S.HAButtonClick(mouseButton(...)) end,
+    funcOnEnter = function(...) local o = ownerOf(...); if o then S.HAButtonTip(o, "ANCHOR_LEFT") end end,
+    funcOnLeave = function() GameTooltip:Hide() end,
+  }
+  ac:RegisterAddon(S.HACompartment)
+end
 local function makeMinimapButton()
   if not Minimap or S.MinimapButton then return end
   local m = S.db.global.minimap
@@ -231,22 +267,8 @@ local function makeMinimapButton()
     end)
   end)
   b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
-  b:SetScript("OnClick", function(_, btn)
-    if btn == "RightButton" then
-      if S.HealAssistTest then S.HealAssistTest() end
-    elseif S.ShowHealAssist then
-      local w = _G.CC_HealAssist
-      if w and w:IsShown() then w:Hide() else S:ShowHealAssist() end
-    end
-  end)
-  b:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:AddLine("HealAssist", 0.88, 0.69, 0.29)
-    GameTooltip:AddLine("Left-click: settings", 1, 1, 1)
-    GameTooltip:AddLine("Right-click: test mode", 1, 1, 1)
-    GameTooltip:AddLine("Drag: move this button", 0.7, 0.7, 0.7)
-    GameTooltip:Show()
-  end)
+  b:SetScript("OnClick", function(_, btn) S.HAButtonClick(btn) end)
+  b:SetScript("OnEnter", function(self) S.HAButtonTip(self, "ANCHOR_LEFT", true) end)
   b:SetScript("OnLeave", function() GameTooltip:Hide() end)
   place()
   b:SetShown(not m.hide)
@@ -259,10 +281,14 @@ end
 S:On("ADDON_LOADED", function(_, name)
   if name ~= ADDON then return end
   S:InitDB()
-  if S.UI and S.UI.ApplyTheme then pcall(S.UI.ApplyTheme, S.UI) end
+  -- r66: errors here are reported (they were dropped)
+  if S.UI and S.UI.ApplyTheme then local ok, err = pcall(S.UI.ApplyTheme, S.UI); if not ok then report(err) end end
   S:Fire("DB_READY")
 end)
 S:On("PLAYER_LOGIN", function()
   S:Fire("LOGIN")
-  pcall(makeMinimapButton)
+  local ok, err = pcall(makeMinimapButton)
+  if not ok then report(err) end
+  ok, err = pcall(addCompartment)                  -- r66: the game's addon compartment
+  if not ok then report(err) end
 end)
