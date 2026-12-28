@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 57
+local REV = 58
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -392,6 +392,17 @@ function P.size()
   if S.HAG and S.HAG.sizeKey then local ok, k = pcall(S.HAG.sizeKey); if ok and k then return k end end
   return "5"
 end
+-- r58: the cure-button style on EllesmereUI's frames for the group you're in (user: "they can choose which
+-- style of cure in each size of group separately"): look.euiCureBy["5"|"10"|"20"|"40"], else look.euiCure
+function P.euiCure()
+  local l = P.h and P.h.look
+  if type(l) ~= "table" then return "beside" end
+  local by = l.euiCureBy
+  local v = type(by) == "table" and by[P.size()] or nil
+  if v ~= "beside" and v ~= "edge" and v ~= "off" then v = l.euiCure end
+  if v ~= "beside" and v ~= "edge" and v ~= "off" then v = "beside" end
+  return v
+end
 -- the profile this character should be on now
 function P.want()
   local h, me = P.h, P.me()
@@ -702,6 +713,7 @@ local function cleanRaid(v)
   return out
 end
 local LOOKTABLE = { ed = cleanEd, layouts = cleanLayouts, raid = cleanRaid,
+  euiCureBy = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "5", "10", "20", "40" }) do if v[k] == "beside" or v[k] == "edge" or v[k] == "off" then o[k] = v[k] end end end return o end,
   groupNick = function(v) local o = {}; if type(v) == "table" then for k, x in pairs(v) do if type(k) == "number" and type(x) == "string" then o[k] = x:gsub("|", ""):sub(1, 24) end end end return o end }
 local function cleanLook(src)
   local out = {}
@@ -840,6 +852,16 @@ P.spellName = sname
 S:On("PLAYER_ENTERING_WORLD", function() pcall(P.check) end)
 S:On("GROUP_ROSTER_UPDATE", function() pcall(P.check) end)
 S:On("PLAYER_REGEN_ENABLED", function() if P.pending then pcall(P.check) end end)
+-- r58: the cure style can differ per group size: when the size changes, their frames follow
+local lastSize
+local function sizeChanged()
+  local k = P.size()
+  if k == lastSize or inFight() then return end
+  lastSize = k
+  if S.HAX and S.HAX.installed and S.HAX.refresh then pcall(S.HAX.refresh) end
+end
+S:On("GROUP_ROSTER_UPDATE", function() pcall(sizeChanged) end)
+S:On("PLAYER_REGEN_ENABLED", function() pcall(sizeChanged) end)
 end
 
 local function store()
@@ -2890,7 +2912,7 @@ function S.HealAssistDispelButtons(b)
   local l = L()
   -- r57: on another addon's frame (EllesmereUI): beside it like on ours, inside its bar's right edge, or none
   local foreign = b.haForeign and true or false
-  local mode = foreign and l.euiCure or "beside"
+  local mode = foreign and S.HAP.euiCure() or "beside"
   if mode ~= "edge" and mode ~= "off" then mode = "beside" end
   local list = (l.dispel ~= "off" and mode ~= "off") and dispelButtons() or {}
   local size, _, n = dispelRoom()
@@ -6674,16 +6696,26 @@ local function buildDispels(p)
   local pl = UI:Text(p, "Cure buttons:", "small"); pl:SetPoint("TOPLEFT", 16, y - 5)
   p.pos = UI:Dropdown(p, 200, { { value = "right", text = "Outside, after the bar" }, { value = "left", text = "Outside, before the bar" }, { value = "off", text = "Off" } }, L().dispel,
     function(v) L().dispel = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
-  p.pos:SetPoint("TOPLEFT", 150, y)
-  -- r57: cure buttons on EllesmereUI's frames (with "Use on EllesmereUI's frames" on): beside them or in the bar's edge
-  local el = UI:Text(p, "On EllesmereUI:", "small"); el:SetPoint("TOPLEFT", 362, y - 5)
-  p.euiCure = UI:Dropdown(p, 126, { { value = "beside", text = "Beside" }, { value = "edge", text = "Bar's edge" }, { value = "off", text = "Off" } }, L().euiCure,
-    function(v) if combat() then S:Print("HealAssist: after this fight."); p.euiCure:SetValue(L().euiCure) return end
-      L().euiCure = v; refreshAll() end)
-  p.euiCure:SetPoint("TOPLEFT", 458, y); y = y - 34
-  UI:Tip(p.euiCure, "Cure buttons on EllesmereUI's frames", { "With \"Use on EllesmereUI's frames\" on (Frames tab):",
-    "Beside: the same buttons as on HealAssist's frames, beside theirs.", "Bar's edge: a strip at the right end of their health bar lights up in the debuff's colour - click it to cure. That end of the bar casts the cure, not a heal.",
-    "They follow the person when EllesmereUI moves people around, also in a fight." })
+  p.pos:SetPoint("TOPLEFT", 150, y); y = y - 30
+  -- r57 / r58: cure buttons on EllesmereUI's frames, a style for each group size
+  local el = UI:Text(p, "On EllesmereUI:", "small"); el:SetPoint("TOPLEFT", 16, y - 5)
+  p.euiBy = {}
+  local SZ = { { "5", "Party" }, { "10", "10" }, { "20", "20" }, { "40", "40" } }
+  for i, e in ipairs(SZ) do
+    local d = UI:Dropdown(p, 104, { { value = "beside", text = e[2] .. ": Beside" }, { value = "edge", text = e[2] .. ": Edge" }, { value = "off", text = e[2] .. ": Off" } }, nil,
+      function(v)
+        if combat() then S:Print("HealAssist: after this fight."); p:Refresh() return end
+        local l = L()
+        if type(l.euiCureBy) ~= "table" then l.euiCureBy = {} end
+        l.euiCureBy[e[1]] = v; refreshAll()
+      end)
+    d:SetPoint("TOPLEFT", 150 + (i - 1) * 108, y)
+    UI:Tip(d, "Cure buttons on EllesmereUI's frames - " .. (e[1] == "5" and "solo or party" or ("raid of up to " .. e[1])), { "With \"Use on EllesmereUI's frames\" on (Frames tab). Each group size keeps its own choice.",
+      "Beside: the same buttons as on HealAssist's frames, beside theirs.", "Edge: a strip at the right end of their health bar lights up in the debuff's colour - click it to cure. That end of the bar casts the cure, not a heal.",
+      "Off: no cure buttons on their frames.", "They follow the person when EllesmereUI moves people around, also in a fight." })
+    p.euiBy[e[1]] = d
+  end
+  y = y - 34
   p.size = UI:Slider(p, W - 40, "Button size (max)", 10, 30, 1, L().dispelSize, function(v) L().dispelSize = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
   p.size:SetPoint("TOPLEFT", 16, y); y = y - 28
   p.idle = UI:Slider(p, W - 40, "Button when not needed", 0, 1, 0.05, L().dispelIdle, function(v) L().dispelIdle = v end, function(v) return floor(v * 100 + 0.5) .. "%" end)
@@ -6733,7 +6765,8 @@ local function buildDispels(p)
   p.list = UI:Text(p, "", "normal"); p.list:SetPoint("TOPLEFT", 16, y); p.list:SetWidth(W - 32); p.list:SetJustifyH("LEFT")
   function p:Refresh()
     dispelCache = nil
-    self.pos:SetValue(L().dispel); self.size:SetValue(L().dispelSize); self.idle:SetValue(L().dispelIdle); self.euiCure:SetValue(L().euiCure or "beside")
+    self.pos:SetValue(L().dispel); self.size:SetValue(L().dispelSize); self.idle:SetValue(L().dispelIdle)
+    for k, d in pairs(self.euiBy) do local by = L().euiCureBy; d:SetValue((type(by) == "table" and by[k]) or L().euiCure or "beside") end
     self.c1:SetChecked(L().dispelColor and true or false); self.c2:SetChecked(L().dispelText and true or false); self.c3:SetChecked(L().dispelMine and true or false)
     self.c4:SetChecked(L().dispelEngine and true or false); self.wash:SetValue(L().dispelWash or 0.15)
     self.h1:SetChecked(L().hots and true or false); self.soul:SetChecked(L().soul and true or false); self.soul:SetShown(myClass() == "PRIEST"); self.hwho:SetValue(L().hotWho or "mine"); self.hpos:SetValue(L().hotPos or "TOPLEFT")

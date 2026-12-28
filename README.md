@@ -35,7 +35,7 @@ HealBot-style healing frames for **World of Warcraft: Forever**, with click cast
 - **Round corners** for the frames, bars and icons (0-12); when CollectiveUI sets one roundness for all its addons, that one is used.
 - **Profiles**: save whole setups, switch between them by hand or by group size (solo / party, raid up to 10, 20 or 40), and share one as a text string (export, import with a preview).
 - **Tank steps**: tanks get their own rank steps (tank role, the raid's Main Tank, or names on your list); their rank marks show blue.
-- **Cure buttons on EllesmereUI's frames** (with their frames in use): beside them, or as a strip in the bar's edge.
+- **Cure buttons on EllesmereUI's frames** (with their frames in use): beside them, or as a strip in the bar's edge - chosen for each group size.
 - Settings are saved in `HealAssistDB` and kept per class.
 
 ## What's new and the new-version notice

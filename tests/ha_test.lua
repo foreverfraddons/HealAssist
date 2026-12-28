@@ -260,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 57, "revision line registered")
+check(S.rev == 58, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2205,7 +2205,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 57, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 58, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -2343,6 +2343,27 @@ do
   check(not d.__shown, "r57: off: no buttons on their frames")
   LK.euiCure = "beside"; S.HealAssistRefreshAll()
   check(d.__shown and not d.haEdgeMode, "r57: beside again")
+  -- r58: a style for each group size
+  LK.euiCureBy = { ["5"] = "beside", ["10"] = "edge", ["40"] = "off" }
+  IsInRaid = function() return true end; GetNumGroupMembers = function() return 8 end
+  fire("GROUP_ROSTER_UPDATE")
+  check(d.haEdgeMode and d.__shown, "r58: raid of 8: the 10 style (edge)")
+  GetNumGroupMembers = function() return 30 end
+  inCombat = true; fire("GROUP_ROSTER_UPDATE")
+  check(d.haEdgeMode, "r58: size changed in a fight: waits")
+  inCombat = false; fire("PLAYER_REGEN_ENABLED")
+  check(not d.__shown, "r58: raid of 30: the 40 style (off) after the fight")
+  GetNumGroupMembers = function() return 15 end; fire("GROUP_ROSTER_UPDATE")
+  check(d.__shown and not d.haEdgeMode, "r58: a size with no choice of its own uses the general one (beside)")
+  IsInRaid = function() return false end; GetNumGroupMembers = function() return 4 end; fire("GROUP_ROSTER_UPDATE")
+  check(d.__shown and not d.haEdgeMode, "r58: party: beside")
+  local ap = win.pages[4]
+  local okA = pcall(ap.Refresh, ap)
+  check(okA and ap.euiBy["10"].value == "edge" and ap.euiBy["20"].value == "beside" and ap.euiBy["40"].value == "off", "r58: Auras tab shows each size's choice")
+  ap.euiBy["20"].select("edge")
+  check(LK.euiCureBy["20"] == "edge", "r58: picking one sets that size only")
+  check(S.HAP.cleanLook({ euiCureBy = { ["5"] = "edge", ["10"] = {}, x = "off" } }).euiCureBy["5"] == "edge" and S.HAP.cleanLook({ euiCureBy = { ["10"] = {} } }).euiCureBy["10"] == nil, "r58: imported choices cleaned")
+  LK.euiCureBy = nil
   -- their frame of a tank: marks drawn with the tank's steps (not the Ranks tab's view)
   local nm2 = UnitName("party2")
   RL.mark(nm2, true)
