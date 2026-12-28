@@ -4,8 +4,6 @@
 
 HealBot-style healing frames for **World of Warcraft: Forever**, with click casting and **rank click areas**: the health bar is cut into one area per rank, and clicking where the green bar ends casts that area's rank - also in combat.
 
-HealAssist is also built into [Command Center](https://github.com/foreverfraddons/CommandCenter) as a tool. This repo is the standalone addon. Both run the **same `HealAssist.lua`**.
-
 ## Features
 - One frame per group member (party and raid), plus an optional frame for yourself. Health text stays live in combat.
 - **Click casting:** every mouse button with Shift, Ctrl or Alt can be bound, except Alt + left click, which always targets the person. A click can cast the rank by where you click on the bar, a fixed rank, the max rank, target the person or open their menu.
@@ -33,12 +31,9 @@ HealAssist is also built into [Command Center](https://github.com/foreverfraddon
   - `/healassist minimap` shows or hides the minimap button.
   - `/healassist theme horde|classic|fel` sets the window colours.
   - `/healassist news` shows What's new; `/healassist newsoff` stops it opening by itself after updates.
+- **Edit the look** (`/healassist edit`): click any part of the frames in a big preview and move, size, fade, hide or colour it, or show it only in or out of a fight.
+- **Round corners** for the frames, bars and icons (0-12); when CollectiveUI sets one roundness for all its addons, that one is used.
 - Settings are saved in `HealAssistDB` and kept per class.
-
-## With Command Center
-Command Center loads first (`OptionalDeps`). If it already contains HealAssist, this addon steps aside: `Host.lua` sets `S.yield` and the other files return at once, so the frames never show twice.
-
-While both are installed, `/healassist` runs Command Center's `/ccenter heal`, and the HealAssist settings stored in Command Center are the ones used. A Command Center version without HealAssist doesn't stop the standalone from running.
 
 ## What's new and the new-version notice
 The first login after an update opens **What's new**, which lists every version you haven't seen yet. The notes come from `HealAssist/Changelog.lua`.

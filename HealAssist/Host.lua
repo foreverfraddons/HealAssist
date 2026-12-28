@@ -133,7 +133,7 @@ function S:InitDB()
 end
 
 ---------------------------------------------------------------------------
--- Slash commands: /healassist [layout|check|test|preview|ladder|spells|minimap|theme]
+-- Slash commands: /healassist [layout|edit|check|test|preview|ladder|spells|minimap|theme]
 ---------------------------------------------------------------------------
 S.commands = {}
 function S:AddCommand(cmd, args, desc, fn)
@@ -153,6 +153,7 @@ SlashCmdList.HEALASSIST = function(input)
     S:Print("Commands:")
     print("  |cffffff00/healassist|r - settings")
     print("  |cffffff00/healassist layout|r - layout mode: move the party / raid group blocks")
+    print("  |cffffff00/healassist edit|r - edit the look of the frames' parts")
     print("  |cffffff00/healassist preview|r - test mode (a made-up group)")
     print("  |cffffff00/healassist test|r - an extra frame for yourself")
     print("  |cffffff00/healassist ladder|r - set Shift / Ctrl to two ranks (Alt-Left always targets)")

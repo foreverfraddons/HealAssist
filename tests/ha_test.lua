@@ -36,6 +36,7 @@ local function newFrame(kind, name, parent, template)
   function f:SetShown(v) self.__shown = v and true or false end
   function f:GetName() return self.__name end
   function f:GetParent() return self.__parent end
+  function f:SetParent(p) self.__parent = p end
   function f:GetWidth() return self.__w end
   function f:GetHeight() return self.__h end
   function f:SetSize(w, h) self.__w, self.__h = w, h end
@@ -256,7 +257,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 54, "revision line registered")
+check(S.rev == 55, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -740,9 +741,18 @@ AuraContainerInbound = { GetDefaultAuraDurationFormatter = function() return { f
 S.HealAssistAuraWatch(b)
 local mineRow = b.haHots
 check(mineRow and mineRow:IsShown() and mineRow.__gfilter == "HELPFUL|PLAYER", "Shaman (Riptide) + Mine: a row with my own heals over time")
+WRAPSEEN = {}
+do local real = S.HAE.wrap; S.HAE.wrap = function(r, id, ...) WRAPSEEN[r] = id; return real(r, id, ...) end
 LK.hotWho = "all"; S.HealAssistAuraWatch(b)
+S.HAE.wrap = real end
 local hc = b.haHots
 check(hc and hc:IsShown() and hc.__groupKey == "hahots" and hc.__gfilter == "HELPFUL" and not mineRow:IsShown(), "Everyone's: a row with HELPFUL")
+do -- r55: the editor's part is a holder of ours; the game's container keeps its own methods
+  local E = S.HAE
+  local seen = WRAPSEEN
+  check(hc and hc.haHolder and seen[hc.haHolder] == "timers" and seen[hc] == nil, "r55: timers: a holder of ours is the part, never the container")
+  check(hc and hc:GetParent() == hc.haHolder, "r55: the container sits in the holder (moves and sizes with it)")
+end
 local ids = hc and hc.__gcand and hc.__gcand.includeSpellIDs or {}
 check(hc and hc.__gopts.maxFrameCount == 0 and hc.__gopts.candidateFilters == nil, "HoT row declared empty, spells set afterwards (as EllesmereUI does)")
 check(ids[139] and ids[25315] and ids[774] and ids[25299] and ids[8936] and not ids[331], "HoT row: Renew / Rejuvenation / Regrowth ranks (not Healing Wave)")
@@ -1889,13 +1899,224 @@ do
   local ok = S.HealAssistTick()
   check(ok, "r54: the tick itself carries on")
   check(painted.b3 ~= nil, "r54: the frame after the broken one is still drawn")
-  check(h.errs and #h.errs == 1 and h.errs[1].msg:find("boom%-paint") and h.errs[1].frame == b2:GetName() and h.errs[1].unit == "party2" and h.errs[1].rev == 54, "r54: error saved with frame, unit, rev")
+  check(h.errs and #h.errs == 1 and h.errs[1].msg:find("boom%-paint") and h.errs[1].frame == b2:GetName() and h.errs[1].unit == "party2" and h.errs[1].rev == S.rev, "r54: error saved with frame, unit, rev")
   check(#S.printed == np + 1, "r54: said once")
   S.HealAssistTick(); S.HealAssistTick()
   check(#h.errs == 1 and h.errs[1].n == 3 and #S.printed == np + 1, "r54: the same error again: counted, not said again")
   b2.name = realName; b3.name.SetText = nil
   h.errs = nil
   for i = 1, 3 do header.__kids[i].__shown = false; header.__kids[i].__attr.unit = nil end
+end
+
+-- r55 (B-18): editor parts and round corners, on objects shaped like the game's (methods on the class)
+do
+  local LK = S.db.global.healAssist.look
+  local E, RD = S.HAE, S.HARD
+  inCombat = false
+  local function cls()
+    local C = {}
+    function C:GetNumPoints() return #self.pts end
+    function C:GetPoint(i) local q = self.pts[i]; if q then return q[1], q[2], q[3], q[4], q[5] end end
+    function C:SetPoint(a, r, b, x, y) self.pts[#self.pts + 1] = { a, r, b, x, y } end
+    function C:ClearAllPoints() self.pts = {} end
+    function C:SetAlpha(a) self.a = a end
+    function C:GetAlpha() return self.a end
+    function C:SetAlphaFromBoolean(v, x, y) self.ab = { v, x, y } end
+    function C:SetFont(f, sz, fl) self.font = { f, sz, fl } end
+    function C:GetFont() if self.font then return self.font[1], self.font[2], self.font[3] end end
+    function C:SetTextColor(r, g, b, a) self.tc = { r, g, b, a } end
+    function C:GetTextColor() if self.tc then return self.tc[1], self.tc[2], self.tc[3], self.tc[4] end end
+    function C:SetVertexColor(r, g, b, a) self.vc = { r, g, b, a } end
+    function C:SetSize(w, h) self.w, self.h = w, h end
+    function C:GetSize() return self.w or 0, self.h or 0 end
+    function C:SetScale(sc) self.sc = sc end
+    function C:IsProtected() return self.prot end
+    function C:GetParent() return self.par end
+    function C:IsShown() return true end
+    function C:AddMaskTexture(m) self.masks = self.masks or {}; self.masks[m] = true end
+    function C:RemoveMaskTexture(m) if self.masks then self.masks[m] = nil end end
+    function C:CreateMaskTexture() local mk = setmetatable({ pts = {} }, { __index = C }); function mk:SetTexture(path) self.tex = path end; function mk:SetHeight(h) self.h = h end; function mk:SetWidth(w) self.w = w end; return mk end
+    return C
+  end
+  local C = cls()
+  local function obj(t) t.pts = t.pts or {}; return setmetatable(t, { __index = C }) end
+  local owner = obj({})
+  local fs = obj({ font = { "F", 10, "OUTLINE" }, tc = { 1, 1, 1, 1 }, a = 1 })
+  fs:SetPoint("TOP", owner, "TOP", 0, -6)
+  LK.ed = nil
+  E.wrap(fs, "name", owner)
+  check(fs.pts[1][5] == -6 and fs.font[2] == 10, "r55: wrapped as it was")
+  E.set("name", "x", 7); E.set("name", "y", -3)
+  check(fs.pts[1][4] == 7 and fs.pts[1][5] == -9, "r55: moved by the part's offset: " .. tostring(fs.pts[1][4]) .. "," .. tostring(fs.pts[1][5]))
+  fs:ClearAllPoints(); fs:SetPoint("TOP", owner, "TOP", 0, -10)          -- the addon lays it out again
+  check(fs.pts[1][4] == 7 and fs.pts[1][5] == -13 and #fs.pts == 1, "r55: the addon's own new place + the offset")
+  E.set("name", "s", 1.5)
+  check(fs.font[2] == 15, "r55: size = bigger letters")
+  fs:SetFont("F", 12, "OUTLINE")
+  check(fs.font[2] == 18, "r55: the addon's new font size keeps the part's size")
+  E.set("name", "col", { 0.2, 0.4, 0.6 })
+  check(fs.tc[1] == 0.2 and fs.tc[3] == 0.6, "r55: own colour")
+  fs:SetTextColor(1, 0, 0, 1)
+  check(fs.tc[1] == 0.2, "r55: the addon's colour doesn't override it")
+  E.set("name", "col", nil)
+  check(fs.tc[1] == 1 and fs.tc[2] == 0, "r55: own colour off: the addon's last colour back")
+  E.set("name", "o", 0.5)
+  check(fs.a == 0.5, "r55: strength")
+  fs:SetAlpha(0.8)
+  check(math.abs(fs.a - 0.4) < 1e-9, "r55: strength times what the addon sets")
+  fs:SetAlphaFromBoolean(SECRET, 1, 0)
+  check(fs.ab and fs.ab[2] == 0.5 and fs.ab[3] == 0, "r55: hidden-value strength too")
+  E.set("name", "hide", true)
+  check(fs.ab and fs.ab[2] == 0, "r55: hidden part: nothing shows")
+  E.set("name", "hide", nil); E.set("name", "o", nil)
+  E.set("name", "when", "fight")
+  fs:SetAlpha(1)
+  check(fs.a == 0, "r55: 'only in a fight' outside one: hidden")
+  S.HAG.fighting = true; E.fightChanged()
+  check(fs.a == 1, "r55: in a fight: shown")
+  S.HAG.fighting = false; E.fightChanged()
+  check(fs.a == 0, "r55: after it: hidden again")
+  LK.ed = nil; E.refreshAll()
+  check(fs.a == 1 and fs.pts[1][4] == 0 and fs.font[2] == 12, "r55: reset everything: as the addon set it")
+  -- a frame part (timers) sizes by scale and keeps its corner
+  local row = obj({})
+  row:SetPoint("TOPLEFT", owner, "TOPLEFT", 4, -2)
+  E.wrap(row, "timers", owner)
+  E.set("timers", "s", 2); E.set("timers", "x", 6)
+  check(row.sc == 2 and row.pts[1][4] == 5 and row.pts[1][5] == -1, "r55: a row: scale, offsets in its own scale")
+  -- a cure button: only its strength goes through the part (place and size come from its own layout)
+  local btn = obj({ prot = true, w = 16, h = 16, a = 1 })
+  btn:SetPoint("TOPLEFT", owner, "RIGHT", 2, 0)
+  E.wrap(btn, "curebtns", owner)
+  LK.ed = { curebtns = { s = 1.5, x = 9, o = 0.5 } }; E.refresh("curebtns")
+  check(btn.w == 16 and btn.pts[1][4] == 2 and btn.a == 0.5, "r55: cure button: strength only through the part")
+  local base = S.HealAssistDispelRoom()
+  LK.ed = nil
+  local plainSize = S.HealAssistDispelRoom()
+  LK.ed = { curebtns = { s = 1.5 } }
+  local bigSize, bigRoom = S.HealAssistDispelRoom()
+  check(plainSize > 0 and bigSize == math.floor(plainSize * 1.5 + 0.5) and bigRoom == bigSize + 3, "r55: cure button size goes into their own layout (room beside the frame too): " .. plainSize .. " -> " .. bigSize)
+  -- a frame part is locked in a fight, text still changes
+  local row2 = obj({}); row2:SetPoint("TOPLEFT", owner, "TOPLEFT", 1, 1)
+  E.wrap(row2, "debuffs", owner)
+  inCombat = true
+  LK.ed = { debuffs = { x = 20, o = 0.5 } }; E.refresh("debuffs")
+  check(row2.pts[1][4] == 1 and row2.a == 0.5, "r55: in a fight a frame part keeps its place, strength changes")
+  inCombat = false
+  E.refresh("debuffs")
+  check(row2.pts[1][4] == 21, "r55: after it, moved")
+  LK.ed = nil; E.refreshAll()
+  -- the badge's pill fades / hides with the badge
+  local pill = obj({ a = 1, w = 10, h = 10 })
+  E.wrap(pill, "badge", owner, "alpha")
+  E.set("badge", "hide", true)
+  check(pill.a == 0 and pill.w == 10, "r55: the badge's pill hides with it")
+  LK.ed = nil; E.refreshAll()
+  -- art part: vertex colour
+  local ic = obj({ w = 12, h = 12 })
+  E.wrap(ic, "role", owner)
+  E.set("role", "col", { 1, 0, 0 }); ic:SetVertexColor(1, 1, 1)
+  check(ic.vc[1] == 1 and ic.vc[2] == 0, "r55: icon colour")
+  E.set("role", "col", nil)
+  check(ic.vc[1] == 1 and ic.vc[2] == 1 and ic.vc[3] == 1, "r55: colour off: back to no tint (the addon never tinted it)")
+  LK.ed = nil; E.refreshAll()
+  -- round corners
+  local host = obj({ w = 40, h = 40, par = obj({}) })
+  host.par.CreateMaskTexture = C.CreateMaskTexture
+  local tex = obj({ par = host })
+  LK.round = 0
+  RD.clip(tex, host)
+  check(not tex.masks or next(tex.masks) == nil, "r55: roundness 0: square")
+  LK.round = 6; RD.all()
+  local n, paths = 0, {}
+  for m in pairs(tex.masks or {}) do n = n + 1; paths[#paths + 1] = m.tex end
+  table.sort(paths)
+  check(n == 2 and paths[1]:find("Media\\Round\\cL") and paths[2]:find("Media\\Round\\cR"), "r55: roundness 6: two corner masks: " .. table.concat(paths, " "))
+  check(paths[1]:find("cL2$"), "r55: 6 px on a 40 px square = 2 eighths: " .. paths[1])
+  -- unchanged corners aren't redone
+  local sets = 0
+  for m in pairs(tex.masks) do local real = m.SetTexture; m.SetTexture = function(self, pth) sets = sets + 1; return real(self, pth) end end
+  RD.all(); RD.all()
+  check(sets == 0, "r55: nothing changed: no mask redone")
+  -- a host that changes size gets its corners again (the frames at first are 0 x 0)
+  local h0 = obj({ w = 0, h = 0, par = obj({}) })
+  h0.par.CreateMaskTexture = C.CreateMaskTexture
+  local scripts = {}
+  function h0:HookScript(k, fn) scripts[k] = fn end
+  function h0:GetObjectType() return "Frame" end
+  local t0 = obj({ par = h0 })
+  h0.CreateMaskTexture = C.CreateMaskTexture
+  RD.clip(t0, h0)
+  check(not t0.masks or next(t0.masks) == nil, "r55: 0 x 0: no corners yet")
+  h0.w, h0.h = 80, 30
+  check(scripts.OnSizeChanged ~= nil, "r55: the host's size is followed")
+  scripts.OnSizeChanged(h0)
+  local cnt = 0; for _ in pairs(t0.masks or {}) do cnt = cnt + 1 end
+  check(cnt == 2, "r55: sized: round corners")
+  inCombat = true
+  TheCollectiveHub = { round = 2 }
+  RD.watch()
+  inCombat = false
+  check(RD.dirty, "r55: CollectiveUI's number changed in a fight: done after it")
+  RD.afterFight()
+  check(not RD.dirty, "r55: done after the fight")
+  TheCollectiveHub = { round = 12 }
+  local rv, hub = RD.value()
+  check(rv == 12 and hub, "r55: CollectiveUI's number wins")
+  RD.watch()
+  local p2 = {}
+  for m in pairs(tex.masks) do p2[#p2 + 1] = m.tex end
+  table.sort(p2)
+  check(p2[1]:find("cL5$"), "r55: and the corners follow it at once (tick): " .. p2[1])
+  TheCollectiveHub = nil
+  LK.round = 0; RD.all()
+  check(next(tex.masks) == nil, "r55: back to square")
+  -- the editor window builds, picks, sets and resets
+  local EW = E.win
+  local ok, err = pcall(EW.open)
+  check(ok and EW.on and EW.pv and EW.pv.haPreview, "r55: editor opens with its preview: " .. tostring(err))
+  EW.choose("health")
+  check(EW.sel == "health" and EW.side.title:GetText():find("Health text"), "r55: a part picked")
+  EW.set("x", 5)
+  check(LK.ed and LK.ed.health and LK.ed.health.x == 5, "r55: saved for that part")
+  EW.set("x", nil)
+  check(LK.ed == nil or LK.ed.health == nil, "r55: an empty part leaves nothing behind")
+  -- sliders / wheel: preview first, the real frames once it stops (here the timer runs at once)
+  local refreshed = {}
+  local realRefresh = E.refresh
+  E.refresh = function(id, pv) if not pv then refreshed[id] = (refreshed[id] or 0) + 1 end; return realRefresh(id, pv) end
+  local realAfter = C_Timer.After
+  local queued
+  C_Timer.After = function(_, fn) queued = fn end
+  EW.soon("x", 3); EW.soon("x", 4)
+  check(LK.ed.health.x == 4 and not refreshed.health, "r55: slider: saved, real frames not yet")
+  queued()
+  check(refreshed.health == 1, "r55: slider stopped: real frames once")
+  -- closing in the middle: still reaches the real frames
+  EW.soon("x", 6); refreshed.health = nil
+  EW.f:Hide(); if EW.f:GetScript("OnHide") then EW.f:GetScript("OnHide")(EW.f) end
+  check(refreshed.health == 1, "r55: closed before it stopped: applied on closing")
+  queued(); check(refreshed.health == 1, "r55: and not twice")
+  -- in a fight it waits for the end of it
+  EW.open(); EW.choose("health")
+  EW.soon("x", 7); inCombat = true; queued(); inCombat = false
+  check(EW.later and not refreshed.health or refreshed.health == 1, "r55: in a fight: waits")
+  fire("PLAYER_REGEN_ENABLED")
+  check(not EW.later, "r55: after the fight: done")
+  C_Timer.After = realAfter; E.refresh = realRefresh
+  EW.set("x", nil)
+  -- no "Shows" for cure buttons
+  EW.choose("curebtns")
+  check(not EW.side.when:IsShown(), "r55: cure buttons: no 'Shows' (an unseen button would still cure)")
+  EW.choose("health")
+  check(EW.side.when:IsShown(), "r55: other parts: 'Shows'")
+  inCombat = true
+  local np = #S.printed
+  EW.close(); EW.open()
+  check(#S.printed == np + 1, "r55: no editor in combat")
+  inCombat = false
+  check(S.HAE.hidden("curebtns") == false, "r55: cure buttons shown by default")
+  LK.round = 0; LK.ed = nil
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

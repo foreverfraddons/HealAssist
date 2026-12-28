@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 54
+local REV = 55
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -254,7 +254,7 @@ local LOOK = {
   rangeFade = true, rangeAlpha = 0.4, rangeText = true, classColor = true, castBy = "id", at = nil, healthText = "percent", selfTest = false, zones = true,
   dispel = "right", dispelSize = 16, dispelColor = true, dispelText = true, dispelMine = true, dispelIdle = 0.3, dispelEngine = true, dispelWash = 0.15, rankRange = 50, hots = true, hotWho = "mine", hotSize = 14, hotMax = 3, hotPos = "TOPLEFT", roles = true, roleSize = 16, debuffs = true, debuffSize = 14, debuffMax = 3, deadRes = true,
   reach = true, reachCH = 12.5, reachWG = 15,
-  soul = true, eui = false,
+  soul = true, eui = false, round = 5,
   sortScope = "group", combatVis = "off", fadeAlpha = 0.35, groupLabels = true, lgrid = true, lsnap = true, lgridSize = 16,
 }
 
@@ -682,6 +682,342 @@ local function classRGB(u)
   return 0.3, 0.85, 0.4
 end
 
+---------------------------------------------------------------------------
+-- r55 (broadcast B-18): round corners for every box, bar, icon and button on the frames (0-12, or
+-- CollectiveUI's number when it sets one) and an editor for the frame's parts (user, via B-18: "make sure
+-- all squares have a roundness on them and the roundness is adjustable for all things in every look, also
+-- every addon that has a ui aspect should have a full editor like the toque").
+-- Editor: each part (name, health text, role icon, timers, cure buttons ...) is "wrapped" where it is made:
+-- where the addon puts it is noted, and the part's own offset, size, strength, colour and "when it shows"
+-- are laid over that - on every frame at once (also test mode and the editor's preview).
+-- Saved in look.ed[part] = { x, y, s (size, 1 = as it came), o (strength), hide, col = { r, g, b }, when }.
+---------------------------------------------------------------------------
+do
+local E = { regs = setmetatable({}, { __mode = "k" }), byId = {} }
+S.HAE = E
+E.PARTS = {
+  { id = "name", label = "Name", kind = "text" },
+  { id = "health", label = "Health text", kind = "text" },
+  { id = "status", label = "Dead / offline", kind = "text" },
+  { id = "range", label = "OOR / LOS", kind = "text" },
+  { id = "cure", label = "Debuff type text", kind = "text", noColour = true },     -- (its text carries the type's colour)
+  { id = "badge", label = "Rank badge", kind = "text", noColour = true },
+  { id = "role", label = "Role icon", kind = "art" },
+  { id = "timers", label = "Timers", kind = "frame" },
+  { id = "debuffs", label = "Debuff icons", kind = "frame" },
+  { id = "soul", label = "Weakened Soul", kind = "frame" },
+  { id = "curebtns", label = "Cure buttons", kind = "button" },
+}
+for _, p in ipairs(E.PARTS) do E.PARTS[p.id] = p end
+function E.eds() local l = L(); if type(l.ed) ~= "table" then l.ed = {} end return l.ed end
+function E.get(id) local t = L().ed; local v = type(t) == "table" and t[id]; return type(v) == "table" and v or nil end
+-- pvOnly: only the editor's preview now (while dragging); the real frames follow on mouse-up
+function E.set(id, k, v, pvOnly)
+  local t = E.eds()
+  t[id] = type(t[id]) == "table" and t[id] or {}
+  t[id][k] = v
+  if next(t[id]) == nil then t[id] = nil end
+  E.refresh(id, pvOnly)
+end
+local function fight() return (S.HAG and S.HAG.fighting) or combat() end
+local function plain(v) return type(v) == "number" and not isSecret(v) end
+-- how strong a part shows: hidden 0, "only in fights" outside one 0 (the editor's preview shows everything)
+function E.k(m)
+  local v = E.get(m.id)
+  if not v then return 1 end
+  local pv = m.owner and m.owner.haPreview
+  if v.hide then return pv and 0.25 or 0 end
+  if not pv and ((v.when == "fight" and not fight()) or (v.when == "calm" and fight())) then return 0 end
+  return tonumber(v.o) or 1
+end
+function E.hidden(id) local v = E.get(id); return v and v.hide and true or false end
+function E.apply(r)
+  local m = E.regs[r]
+  if not m then return end
+  local v = E.get(m.id) or {}
+  local s = tonumber(v.s) or 1
+  local cls = m.cls
+  -- in a fight nothing but text and pictures moves (frames hanging off the secure buttons are locked then)
+  local locked = combat() and (m.protected or m.kind == "frame" or m.kind == "button")
+  if m.kind ~= "button" and m.kind ~= "alpha" and not locked then
+    if #m.at > 0 then
+      cls.ClearAllPoints(r)
+      for _, q in ipairs(m.at) do
+        local x, y = (q[4] or 0) + (tonumber(v.x) or 0), (q[5] or 0) + (tonumber(v.y) or 0)
+        if m.kind == "frame" then x, y = x / s, y / s end
+        pcall(cls.SetPoint, r, q[1], q[2], q[3], x, y)
+      end
+    end
+    if m.kind == "frame" then pcall(cls.SetScale, r, s)
+    elseif m.kind == "text" then
+      if m.font and m.font[1] then pcall(cls.SetFont, r, m.font[1], max(4, (m.font[2] or 10) * s), m.font[3]) end
+    elseif m.size then pcall(cls.SetSize, r, m.size[1] * s, m.size[2] * s) end
+  end
+  local col = type(v.col) == "table" and v.col or nil
+  if m.kind == "text" then
+    if col then pcall(cls.SetTextColor, r, col[1] or 1, col[2] or 1, col[3] or 1, (m.col and m.col[4]) or 1)
+    elseif m.col then pcall(cls.SetTextColor, r, m.col[1], m.col[2], m.col[3], m.col[4]) end
+  elseif m.kind == "art" then
+    if col then pcall(cls.SetVertexColor, r, col[1] or 1, col[2] or 1, col[3] or 1)
+    elseif m.vcol then pcall(cls.SetVertexColor, r, m.vcol[1], m.vcol[2], m.vcol[3], m.vcol[4]) end
+  end
+  local k = E.k(m)
+  if m.bool then pcall(cls.SetAlphaFromBoolean, r, m.bool[1], (m.bool[2] or 1) * k, (m.bool[3] or 0) * k)
+  else pcall(cls.SetAlpha, r, (m.want or 1) * k) end
+end
+function E.refresh(id, pvOnly)
+  local pv = E.win and E.win.pv
+  for r, m in pairs(E.regs) do if m.id == id and (not pvOnly or m.owner == pv) then pcall(E.apply, r) end end
+  if id == "curebtns" then
+    if pvOnly then if pv then pcall(S.HealAssistDispelButtons, pv) end
+    elseif S.HAERefreshCure then pcall(S.HAERefreshCure) end
+  end
+end
+function E.refreshAll() for _, p in ipairs(E.PARTS) do E.refresh(p.id) end end
+-- a fight started / ended: only the strength changes (allowed in combat)
+function E.fightChanged()
+  for r, m in pairs(E.regs) do
+    local v = E.get(m.id)
+    if v and v.when then
+      local k = E.k(m)
+      if m.bool then pcall(m.cls.SetAlphaFromBoolean, r, m.bool[1], (m.bool[2] or 1) * k, (m.bool[3] or 0) * k)
+      else pcall(m.cls.SetAlpha, r, (m.want or 1) * k) end
+    end
+  end
+end
+-- take a part on: from now on its place, size, strength and colour go through here
+-- kind: as the part says; "alpha" = only its strength (a second region of a part: the badge's pill)
+-- cure buttons ("button") only get their strength here: their place and size come from their own layout
+function E.wrap(r, id, owner, kind)
+  if not r or E.regs[r] then return r end
+  local p = E.PARTS[id]
+  if not p then return r end
+  local mt = getmetatable(r)
+  local cls = mt and mt.__index
+  if type(cls) ~= "table" then return r end
+  kind = kind or p.kind
+  local m = { id = id, owner = owner, at = {}, want = 1, cls = cls, kind = kind }
+  local okp, prot = pcall(r.IsProtected, r)
+  m.protected = okp and prot and true or false
+  for i = 1, (r.GetNumPoints and r:GetNumPoints() or 0) do
+    local a, rel, b, x, y = r:GetPoint(i)
+    if a and not isSecret(a) and plain(x or 0) and plain(y or 0) then m.at[#m.at + 1] = { a, rel, b, x or 0, y or 0 } end
+  end
+  local a0 = r.GetAlpha and r:GetAlpha()
+  if plain(a0) then m.want = a0 end
+  if kind == "button" or kind == "alpha" then
+  elseif kind == "text" then
+    local f, sz, fl = r:GetFont()
+    if f and plain(sz) then m.font = { f, sz, fl } end
+    local cr, cg, cb, ca = r:GetTextColor()
+    if plain(cr) and plain(cg) and plain(cb) then m.col = { cr, cg, cb, plain(ca) and ca or 1 } end
+    r.SetFont = function(o, f2, size, flags) m.font = { f2, size, flags }; local s = tonumber((E.get(id) or {}).s) or 1; return cls.SetFont(o, f2, max(4, (size or 10) * s), flags) end
+    r.SetTextColor = function(o, R, G, B, A)
+      if not (isSecret(R) or isSecret(G) or isSecret(B) or isSecret(A)) then m.col = { R, G, B, A or 1 } end
+      local c = (E.get(id) or {}).col
+      if type(c) == "table" then return cls.SetTextColor(o, c[1] or 1, c[2] or 1, c[3] or 1, (not isSecret(A) and A) or 1) end
+      return cls.SetTextColor(o, R, G, B, A)
+    end
+  else
+    local w, h = r:GetSize()
+    if plain(w) and plain(h) and kind ~= "frame" then m.size = { w, h } end
+    if kind ~= "frame" then
+      r.SetSize = function(o, w2, h2) if plain(w2) and plain(h2) then m.size = { w2, h2 } end local s = tonumber((E.get(id) or {}).s) or 1
+        if plain(w2) and plain(h2) then return cls.SetSize(o, w2 * s, h2 * s) end return cls.SetSize(o, w2, h2) end
+    end
+    if kind == "art" then
+      m.vcol = { 1, 1, 1, 1 }
+      r.SetVertexColor = function(o, R, G, B, A)
+        if not (isSecret(R) or isSecret(G) or isSecret(B) or isSecret(A)) then m.vcol = { R, G, B, A or 1 } end
+        local c = (E.get(id) or {}).col
+        if type(c) == "table" then return cls.SetVertexColor(o, c[1] or 1, c[2] or 1, c[3] or 1, (not isSecret(A) and A) or 1) end
+        return cls.SetVertexColor(o, R, G, B, A)
+      end
+    end
+  end
+  if kind ~= "button" and kind ~= "alpha" then
+  r.ClearAllPoints = function(o) wipe(m.at); return cls.ClearAllPoints(o) end
+  r.SetAllPoints = function(o, to)
+    to = to or o:GetParent(); wipe(m.at)
+    m.at[1], m.at[2] = { "TOPLEFT", to, "TOPLEFT", 0, 0 }, { "BOTTOMRIGHT", to, "BOTTOMRIGHT", 0, 0 }
+    return E.apply(o)
+  end
+  r.SetPoint = function(o, a, b, c, x, y)
+    if type(b) == "number" then b, c, x, y = nil, nil, b, c elseif type(c) == "number" then c, x, y = nil, c, x end
+    b = b or o:GetParent(); c = c or a; x, y = x or 0, y or 0
+    if type(b) == "string" then b = _G[b] end
+    local e
+    for _, q in ipairs(m.at) do if q[1] == a then e = q end end
+    if not e then e = {}; m.at[#m.at + 1] = e end
+    e[1], e[2], e[3], e[4], e[5] = a, b, c, x, y
+    local v = E.get(id) or {}
+    local s = tonumber(v.s) or 1
+    local ax, ay = x + (tonumber(v.x) or 0), y + (tonumber(v.y) or 0)
+    if m.kind == "frame" then ax, ay = ax / s, ay / s end
+    return cls.SetPoint(o, a, b, c, ax, ay)
+  end
+  end
+  r.SetAlpha = function(o, a)
+    m.bool = nil
+    if isSecret(a) then if E.k(m) > 0 then return cls.SetAlpha(o, a) end return cls.SetAlpha(o, 0) end
+    m.want = a
+    return cls.SetAlpha(o, (a or 1) * E.k(m))
+  end
+  if cls.SetAlphaFromBoolean then
+    r.SetAlphaFromBoolean = function(o, val, a, b2) m.bool = { val, a, b2 }; local k = E.k(m); return cls.SetAlphaFromBoolean(o, val, (a or 1) * k, (b2 or 0) * k) end
+  end
+  E.regs[r] = m
+  E.byId[id] = E.byId[id] or setmetatable({}, { __mode = "k" })
+  E.byId[id][r] = true
+  pcall(E.apply, r)
+  return r
+end
+
+-- round corners ------------------------------------------------------------
+local RD = { clips = setmetatable({}, { __mode = "k" }), rings = setmetatable({}, { __mode = "k" }), last = 0 }
+S.HARD = RD
+-- the corner pictures live in the HealAssist folder (also when Command Center runs this file)
+function RD.media()
+  if RD.path ~= nil then return RD.path or nil end
+  local A = C_AddOns
+  local ok = true
+  if A and A.DoesAddOnExist then local o, e = pcall(A.DoesAddOnExist, "HealAssist"); ok = o and e and true or false
+  elseif A and A.GetAddOnInfo then local o, n, _, _, _, why = pcall(A.GetAddOnInfo, "HealAssist"); ok = o and n ~= nil and why ~= "MISSING" end
+  RD.path = ok and "Interface\\AddOns\\HealAssist\\Media\\Round\\" or false
+  return RD.path or nil
+end
+-- 0 (square) to 12; CollectiveUI's number wins when it sets one
+function RD.value()
+  local hub = rawget(_G, "TheCollectiveHub")
+  local r = type(hub) == "table" and hub.round
+  if plain(r) then return max(0, min(12, floor(r + 0.5))), true end
+  return max(0, min(12, floor((tonumber(L().round) or 5) + 0.5))), false
+end
+local function sizeOf(o) local w, h = o:GetSize(); return plain(w) and w or 0, plain(h) and h or 0 end
+local function doClip(c)
+  local t = c.t
+  local w0, h0 = c.host:GetSize()
+  if not c.size and (isSecret(w0) or isSecret(h0)) then return end   -- size hidden from us: keep the corners it has
+  local w, h = sizeOf(c.host)
+  if c.size then w, h = c.size, c.size end
+  local m, r, path = min(w, h), RD.value(), RD.media()
+  local k = (r > 0 and m > 0 and path) and max(1, min(8, floor(r / (m / 2) * 8 + 0.5))) or 0
+  local tall = h > w
+  if c.k == k and c.m == m and c.tall == tall then return end
+  c.k, c.m, c.tall = k, m, tall
+  if k == 0 then
+    if c.on then c.on = nil; pcall(t.RemoveMaskTexture, t, c.a); pcall(t.RemoveMaskTexture, t, c.b) end
+    return
+  end
+  if not c.a then local p = c.parent or t:GetParent(); c.a, c.b = p:CreateMaskTexture(), p:CreateMaskTexture() end
+  c.a:SetTexture(path .. (tall and "cT" or "cL") .. k, "CLAMPTOWHITE", "CLAMPTOWHITE")
+  c.b:SetTexture(path .. (tall and "cB" or "cR") .. k, "CLAMPTOWHITE", "CLAMPTOWHITE")
+  c.a:ClearAllPoints(); c.b:ClearAllPoints()
+  c.a:SetPoint("TOPLEFT", c.host); c.b:SetPoint("BOTTOMRIGHT", c.host)
+  if tall then c.a:SetPoint("TOPRIGHT", c.host); c.b:SetPoint("BOTTOMLEFT", c.host); c.a:SetHeight(m); c.b:SetHeight(m)
+  else c.a:SetPoint("BOTTOMLEFT", c.host); c.b:SetPoint("TOPRIGHT", c.host); c.a:SetWidth(m); c.b:SetWidth(m) end
+  if not c.on then c.on = true; pcall(t.AddMaskTexture, t, c.a); pcall(t.AddMaskTexture, t, c.b) end
+end
+-- a host frame that changes size gets its corners again (a texture host is sized with its frame)
+RD.hosts = setmetatable({}, { __mode = "k" })
+local function follow(host, c)
+  if not host or not host.HookScript or (host.GetObjectType and host:GetObjectType() == "Texture") then return end
+  local set = RD.hosts[host]
+  if not set then
+    set = setmetatable({}, { __mode = "k" }); RD.hosts[host] = set
+    pcall(host.HookScript, host, "OnSizeChanged", function(h)
+      if combat() then RD.dirty = true return end
+      for q in pairs(RD.hosts[h] or {}) do pcall(doClip, q) end
+      if RD.rings[h] then pcall(RD.ring, h) end
+    end)
+  end
+  set[c] = true
+end
+-- cut the corners of a texture (host: whose corners; size: when it is a square of known size)
+function RD.clip(t, host, size, parent)
+  if not t or not t.AddMaskTexture then return t end
+  local c = RD.clips[t] or { t = t }
+  c.host, c.size, c.parent, c.k = host or t, size, parent, nil
+  RD.clips[t] = c
+  follow(c.host, c)
+  pcall(doClip, c)
+  return t
+end
+-- the dark sweep of a cooldown (timer icons) gets the same corners
+RD.sweeps = setmetatable({}, { __mode = "k" })
+local function doSweep(cd, size)
+  local r, path = RD.value(), RD.media()
+  local k = (r > 0 and path and size > 0) and max(1, min(8, floor(r / (size / 2) * 8 + 0.5))) or 0
+  if RD.sweeps[cd] == k then return end
+  RD.sweeps[cd] = k
+  pcall(cd.SetSwipeTexture, cd, k > 0 and (path .. "q" .. k) or "Interface\\Buttons\\WHITE8X8", 0, 0, 0, 0.72)
+end
+function RD.sweep(cd, size) if cd and cd.SetSwipeTexture then cd.haSweepSize = size; RD.sweeps[cd] = -1; doSweep(cd, size) end end
+-- a thin rounded line round something (the target outline): the square line shows while the roundness is 0
+function RD.ring(f, square, r1, g1, b1, a1)
+  local ring = RD.rings[f]
+  if not ring then
+    ring = { t = f:CreateTexture(nil, "OVERLAY"), square = square, col = { r1 or 1, g1 or 1, b1 or 1, a1 or 1 } }
+    ring.t:SetPoint("TOPLEFT"); ring.t:SetPoint("BOTTOMRIGHT")
+    RD.rings[f] = ring
+  end
+  local r, path = RD.value(), RD.media()
+  local w, h = sizeOf(f)
+  local m = min(w, h)
+  if m > 0 then r = min(r, max(0, floor(m / 2) - 1)) end
+  if r > 0 and path then
+    if ring.r ~= r then
+      ring.r = r
+      ring.t:SetTexture(path .. "e" .. r)
+      local g = min(r + 3, 15)
+      if ring.t.SetTextureSliceMargins then pcall(ring.t.SetTextureSliceMargins, ring.t, g, g, g, g) end
+    end
+    ring.t:SetVertexColor(ring.col[1], ring.col[2], ring.col[3], ring.col[4]); ring.t:Show()
+    if ring.square and ring.square.SetBackdropBorderColor then ring.square:SetBackdropBorderColor(0, 0, 0, 0) end
+  else
+    ring.r = nil; ring.t:Hide()
+    if ring.square and ring.square.SetBackdropBorderColor then ring.square:SetBackdropBorderColor(ring.col[1], ring.col[2], ring.col[3], ring.col[4]) end
+  end
+end
+function RD.reclip(t) local c = t and RD.clips[t]; if c then c.k = nil; pcall(doClip, c) end end
+-- a piece sized by its text or its icons (no size event for those): looked at again; in a fight after it
+function RD.fit(t) local c = t and RD.clips[t]; if not c then return end if combat() then RD.dirty = true else pcall(doClip, c) end end
+-- every corner whose host is this frame or one of its pieces (the editor's preview, fake icons)
+function RD.under(f)
+  if combat() then RD.dirty = true return end
+  for _, c in pairs(RD.clips) do
+    local h = c.host
+    local ok, par = pcall(h.GetParent, h)
+    if h == f or (ok and (par == f or (par and par.GetParent and par:GetParent() == f))) then pcall(doClip, c) end
+  end
+end
+-- every corner again where the size or the number changed (each one checks; unchanged ones cost nothing)
+function RD.all()
+  if combat() then RD.dirty = true return end
+  for _, c in pairs(RD.clips) do pcall(doClip, c) end
+  for f in pairs(RD.rings) do pcall(RD.ring, f) end
+  for cd in pairs(RD.sweeps) do pcall(doSweep, cd, cd.haSweepSize or 14) end
+  RD.last, RD.dirty = RD.value(), nil
+end
+-- CollectiveUI's number can change while playing: looked at with the frames' tick (in a fight: after it)
+function RD.watch() if RD.value() ~= RD.last then RD.all() end end
+function RD.afterFight() if RD.dirty then RD.all() end end
+-- a frame: its background, bar, highlight, target line
+function RD.frame(b)
+  if b.haRounded then return end
+  b.haRounded = true
+  RD.clip(b.bg, b); RD.clip(b.hl, b)
+  if b.badgeBg then RD.clip(b.badgeBg, b.badgeBg) end
+  if b.hp then RD.clip(b.hp:GetStatusBarTexture(), b.hp, nil, b.hp); RD.clip(b.hp.bg, b.hp) end
+  if b.tgt then local th = UI:Theme(); local g = th.gold or { 1, 0.82, 0 }; RD.ring(b.tgt, b.tgt, g[1], g[2], g[3], 1) end
+end
+-- an icon (timers, debuffs, cure buttons): the picture and the dark edge round it
+function RD.icon(icon, edge, host, size)
+  RD.clip(icon, host or icon, size)
+  if edge then RD.clip(edge, edge, size and size + 2 or nil) end
+end
+end
+
 local function styleKid(b)
   if b.haStyled then return end
   b.haStyled = true
@@ -720,6 +1056,11 @@ local function styleKid(b)
   b:HookScript("OnLeave", function(self) GameTooltip:Hide(); if S.HealAssistReachLeave then S.HealAssistReachLeave(self) end end)
   b:HookScript("PostClick", function(self, button) if S.HealAssistNoteClick then S.HealAssistNoteClick(self, button) end end)
   b:HookScript("PreClick", function(self, button) if S.HALOS then pcall(S.HALOS.clicked, self, button) end end)   -- r53: before the cast
+  -- r55: the editor's parts and the round corners
+  local E = S.HAE
+  E.wrap(b.name, "name", b); E.wrap(b.hpText, "health", b); E.wrap(b.status, "status", b)
+  E.wrap(b.dispelText, "cure", b); E.wrap(b.badge, "badge", b); E.wrap(b.badgeBg, "badge", b, "alpha")
+  S.HARD.frame(b)
 end
 
 -- rank marks on the health bar: a thin line where each rank's step starts
@@ -1164,6 +1505,7 @@ local function paintSecretRole(b, size, u)
   if not tex then
     tex = b.over:CreateTexture(nil, "OVERLAY")
     b.roleSecret = tex
+    S.HAE.wrap(tex, "role", b)
     b.roleProxy = { roleIcon = tex, optionTable = { displayRoleIcon = true, displayRaidRoleIcon = false, textureMap = SECRET_MAP } }
   end
   if b.haSecretS ~= size then
@@ -1191,7 +1533,7 @@ function RAID.paintRole(b, role, u)
     if b.roleSecret then b.roleSecret:Hide() end
   end
   local t = (size > 0) and role ~= "SECRET" and role and ROLES[role] or nil
-  if t and not b.roleIcon then b.roleIcon = b.over:CreateTexture(nil, "OVERLAY") end
+  if t and not b.roleIcon then b.roleIcon = b.over:CreateTexture(nil, "OVERLAY"); S.HAE.wrap(b.roleIcon, "role", b) end
   local ic = b.roleIcon
   if not ic then
   elseif not t then ic:Hide()
@@ -1859,6 +2201,8 @@ local function makeDispelButton(b, i)
   d.edge = d:CreateTexture(nil, "BACKGROUND"); d.edge:SetAllPoints(); d.edge:SetColorTexture(0, 0, 0, 0.9)
   d.icon = d:CreateTexture(nil, "ARTWORK"); d.icon:SetPoint("TOPLEFT", 1, -1); d.icon:SetPoint("BOTTOMRIGHT", -1, 1); d.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   local hl = d:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(d.icon); hl:SetColorTexture(1, 1, 1, 0.25)
+  S.HAE.wrap(d, "curebtns", b)                              -- r55: the editor's part + round corners
+  S.HARD.icon(d.icon, d.edge, d); S.HARD.clip(hl, d)
   d:HookScript("OnEnter", dispelTooltip)
   d:HookScript("OnLeave", function() GameTooltip:Hide() end)
   if fake then
@@ -1879,6 +2223,8 @@ local function dispelRoom()
   if n == 0 then return 0, 0, 0 end
   local h = l.h or 40
   local size = max(8, min(l.dispelSize or 16, floor((h - 2 * (n - 1)) / n)))
+  local ed = S.HAE.get("curebtns")                          -- r55: the editor's size for the cure buttons
+  if ed and tonumber(ed.s) then size = max(6, floor(size * tonumber(ed.s) + 0.5)) end
   return size, size + 3, n
 end
 S.HealAssistDispelRoom = dispelRoom
@@ -1894,16 +2240,19 @@ function S.HealAssistDispelButtons(b)
     d:SetSize(size, size)
     d:ClearAllPoints()
     local y = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height
-    if l.dispel == "left" then d:SetPoint("TOPRIGHT", b, "LEFT", -2, y)
-    else d:SetPoint("TOPLEFT", b, "RIGHT", 2, y) end
+    local ed = S.HAE.get("curebtns") or {}               -- r55: the editor's offset
+    local ox, oy = tonumber(ed.x) or 0, tonumber(ed.y) or 0
+    if l.dispel == "left" then d:SetPoint("TOPRIGHT", b, "LEFT", -2 + ox, y + oy)
+    else d:SetPoint("TOPLEFT", b, "RIGHT", 2 + ox, y + oy) end
     d.icon:SetTexture(info.icon)
+    S.HARD.reclip(d.icon); S.HARD.reclip(d.edge)
     d.haInfo, d.haTypes = info, info.types
     if not b.fakeIndex then
       setAttr(d, "unit", b:GetAttribute("unit"))
       setAttr(d, "type1", "spell"); setAttr(d, "spell1", info.name)
       setAttr(d, "type2", "spell"); setAttr(d, "spell2", info.name)
     end
-    d:Show()
+    d:SetShown(b.haPreview or not S.HAE.hidden("curebtns"))   -- r55: "Hide it" in the editor (hidden ones take no clicks)
   end
   for i = #list + 1, #b.haDispel do b.haDispel[i]:Hide() end
 end
@@ -2018,6 +2367,7 @@ local function makeFrameWatch(b)
     wash:SetTexture(WHITE)
     btn.haWashF = washF
     btn:AddDispelTypeTexture(wash, { style = STYLE.PreserveAsset or 3, showWhenHarmful = true, customDispelColorMap = dispelColorMap(nil) })
+    pcall(S.HARD.clip, wash, washF)                       -- r55: round corners like the bar
     local icon = hold:CreateTexture(nil, "OVERLAY")
     icon:SetSize(14, 14); icon:SetPoint("CENTER", hold, "CENTER", 0, 0)
     btn:AddDispelTypeTexture(icon, { style = STYLE.CustomAsset or 4, showWhenHarmful = true, customDispelAssetMap = iconAssetMap() })
@@ -2033,6 +2383,7 @@ local function makeFrameWatch(b)
       else e:SetPoint("TOPRIGHT"); e:SetPoint("BOTTOMRIGHT"); e:SetWidth(2) end
       if pcall(btn.AddDispelTypeTexture, btn, e, { style = STYLE.PreserveAsset or 3, showWhenHarmful = true, customDispelColorMap = dispelColorMap(nil) }) then
         edges[#edges + 1] = e
+        pcall(S.HARD.clip, e, hold)                         -- r55: the line follows the round corners
       else e:Hide() end
     end
     btn.haHold, btn.haWash, btn.haIcon, btn.haEdges = hold, wash, icon, edges
@@ -2148,8 +2499,10 @@ local function dressHot(btn, size)
   edge:SetPoint("TOPLEFT", -1, 1); edge:SetPoint("BOTTOMRIGHT", 1, -1); edge:SetColorTexture(0, 0, 0, 0.9)
   local icon = btn:CreateTexture(nil, "ARTWORK")
   icon:SetAllPoints(btn); icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  pcall(S.HARD.icon, icon, edge, btn, size)                 -- r55: round corners
   local cd = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
   cd:SetAllPoints(icon); cd:SetReverse(true); cd:SetDrawEdge(false); cd:SetHideCountdownNumbers(true)
+  pcall(S.HARD.sweep, cd, size)
   local over = CreateFrame("Frame", nil, btn)
   over:SetAllPoints(btn); over:SetFrameLevel(cd:GetFrameLevel() + 1)
   local tm = over:CreateFontString(nil, "OVERLAY")
@@ -2183,6 +2536,14 @@ local function hotSwitch(c, on)
   c:SetShown(on)
 end
 S.HealAssistHotSwitchForTest = function(c, on) return hotSwitch(c, on) end
+-- r55: the editor changed the cure buttons: lay them out again (out of combat)
+S.HAERefreshCure = function()
+  if combat() then return end
+  if S.HealAssistLayout then pcall(S.HealAssistLayout) end   -- their size changes the room beside the frames
+  for _, b in pairs(test.frames) do if b.haDispel then pcall(S.HealAssistDispelButtons, b) end end
+  local pv = S.HAE.win and S.HAE.win.pv
+  if pv then pcall(S.HealAssistDispelButtons, pv) end
+end
 
 -- one row of aura icons in a corner of the frame (heal over time, debuffs): returns the container, or
 -- nil + why when the game refuses it. ids = only these spells (nil = every aura the filter passes).
@@ -2194,9 +2555,22 @@ local function makeRow(b, gk, size, n, filter, pos, ids, dress, gap)
     hotSwitch(c, false); return nil, "this client's aura containers have no groups"
   end
   c.haKey = gk
+  -- r55: the editor moves / sizes a holder of ours, never the game's container itself (its own code may
+  -- call its methods: they stay untouched)
+  local part = (gk == "hahots" and "timers") or (gk == "hadebuffs" and "debuffs") or (gk == "hasoul" and "soul") or nil
+  local place = c
+  if part then
+    local h = CreateFrame("Frame", nil, b)
+    h:SetFrameLevel(b.hp:GetFrameLevel() + 5)
+    c:SetParent(h); c.haHolder = h
+    S.HAE.wrap(h, part, b)
+    place = h
+  end
+  place:SetSize(n * (size + gap), size)
   c:SetSize(n * (size + gap), size)
-  c:ClearAllPoints()
-  RAID.placeCorner(c, b, pos)
+  place:ClearAllPoints()
+  RAID.placeCorner(place, b, pos)
+  if place ~= c then c:ClearAllPoints(); c:SetPoint("TOPLEFT", place, "TOPLEFT", 0, 0) end
   -- lay the icons out from that corner (left corners grow right, right corners grow left)
   local setA = c.SetFlowLayoutAnchorPoint or c.SetAuraLayoutAnchorPoint
   local setG = c.SetFlowLayoutGrowthDirection or c.SetAuraLayoutGrowthDirection
@@ -2497,6 +2871,7 @@ local function texts(b)
       return f
     end
     b.haOOR, b.haLOS = mk("OOR"), mk("LOS")
+    S.HAE.wrap(b.haOOR, "range", b); S.HAE.wrap(b.haLOS, "range", b)   -- r55: the editor's part
   end
   local hh = b:GetHeight()
   if type(hh) ~= "number" or isSecret(hh) then hh = 36 end
@@ -2658,6 +3033,7 @@ local function paint(b)
     local txt = v ~= nil and (fmt("R%d", v) or fmt("R%.0f", v)) or nil
     if txt ~= nil and pcall(b.badge.SetText, b.badge, txt) then
       b.badge:SetTextColor(1, 0.82, 0); b.badge:Show(); b.badgeBg:Show()
+      pcall(S.HARD.fit, b.badgeBg)
       for _, fs in ipairs(b.cbadges) do fs:Hide() end
       b.haBadgeHC = true
       return
@@ -2666,6 +3042,7 @@ local function paint(b)
   b.haBadgeHC = nil
   b.badge:SetShown(l.badge and not fight and not st and b.haBadgeText ~= nil)
   b.badgeBg:SetShown(b.badge:IsShown())
+  if b.badge:IsShown() then pcall(S.HARD.fit, b.badgeBg) end
   if l.badge and not fight then
     local t = b.haBadgeText or ""
     if t:sub(1, 1) ~= "R" then t = "|cff66ddff" .. t .. "|r" else t = "|cffffd100" .. t .. "|r" end
@@ -3136,6 +3513,8 @@ local function mover(i)
   E[3]:SetPoint("TOPLEFT"); E[3]:SetPoint("BOTTOMLEFT"); E[3]:SetWidth(1)
   E[4]:SetPoint("TOPRIGHT"); E[4]:SetPoint("BOTTOMRIGHT"); E[4]:SetWidth(1)
   m.slots = {}
+  S.HARD.clip(m.fill, m)                                    -- r55: round corners
+  for _, e in ipairs(m.edges) do S.HARD.clip(e, m) end
   m.label = UI:Text(m, "", "small", "LEFT"); m.label:SetPoint("BOTTOMLEFT", m, "TOPLEFT", 1, 2)
   m:SetScript("OnClick", function(self)
     if self.haDropAt and (GetTime() - self.haDropAt) < 0.3 then self.haDropAt = nil return end   -- the click that ends a drag
@@ -3362,6 +3741,8 @@ local function applyLayout()
   liveHandlerAttrs()
   for _, b in ipairs(kids) do updateClicks(b) end
   if S.HAG.LM.on then S.HAG.LM.refresh() end   -- sizes / scale / sort changed while layout mode is open
+  pcall(S.HARD.all)                              -- r55: frame sizes changed: corners again
+  if S.HAE.win.on then pcall(S.HAE.win.paint) end
 end
 S.HealAssistLayout = applyLayout
 
@@ -3652,6 +4033,7 @@ local function tick()
   if testTickRef then testTickRef() end
   if S.HealAssistReachTick then pcall(S.HealAssistReachTick) end      -- display only: never stops the paint
   if header then S.HAG.labels() end
+  pcall(S.HARD.watch)                                -- r55: CollectiveUI's roundness can change while playing
   if not header or not (header:IsVisible() or S.HAG.anyVisible()) then return end
   local fight = combat()
   tickN = tickN + 1
@@ -3770,13 +4152,14 @@ local function paintTest(b, i)
   for _, fs in ipairs(b.cbadges) do fs:Hide() end
   -- made-up heal over time: icon + seconds left, like the game's row on the real frames
   local fh = b.fakeHot
-  if l.hots and d.hotEnd and (l.hotWho == "all" or (S.HealAssistHotsMine and S.HealAssistHotsMine())) then
+  if (l.hots or b.haPreview) and d.hotEnd and (b.haPreview or l.hotWho == "all" or (S.HealAssistHotsMine and S.HealAssistHotsMine())) then
     if not fh then
       fh = CreateFrame("Frame", nil, b); fh:SetFrameLevel(b.hp:GetFrameLevel() + 5)
       fh.edge = fh:CreateTexture(nil, "BACKGROUND"); fh.edge:SetPoint("TOPLEFT", -1, 1); fh.edge:SetPoint("BOTTOMRIGHT", 1, -1); fh.edge:SetColorTexture(0, 0, 0, 0.9)
       fh.icon = fh:CreateTexture(nil, "ARTWORK"); fh.icon:SetAllPoints(); fh.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
       fh.text = fh:CreateFontString(nil, "OVERLAY")
       b.fakeHot = fh
+      S.HAE.wrap(fh, "timers", b); S.HARD.icon(fh.icon, fh.edge, fh)
     end
     local hpos, want = RAID.hotSpot(b, test.size >= 10)
     local size = max(8, min(want, floor((b:GetHeight() or 36) - 6)))
@@ -3793,12 +4176,13 @@ local function paintTest(b, i)
   elseif fh then fh:Hide() end
   -- made-up debuff: icon in the bottom left with its type's colour around it
   local fd = b.fakeDeb
-  if l.debuffs and d.debuff then
+  if (l.debuffs or b.haPreview) and d.debuff then
     if not fd then
       fd = CreateFrame("Frame", nil, b); fd:SetFrameLevel(b.hp:GetFrameLevel() + 5)
       fd.ring = fd:CreateTexture(nil, "BACKGROUND"); fd.ring:SetPoint("TOPLEFT", -2, 2); fd.ring:SetPoint("BOTTOMRIGHT", 2, -2); fd.ring:SetTexture(WHITE)
       fd.icon = fd:CreateTexture(nil, "ARTWORK"); fd.icon:SetAllPoints(); fd.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
       b.fakeDeb = fd
+      S.HAE.wrap(fd, "debuffs", b); S.HARD.icon(fd.icon, fd.ring, fd)
     end
     local want = (test.size >= 10 and RAID.on(true)) and RAID.cfg().hotSize or l.debuffSize or 14
     local size = max(8, min(want, floor((b:GetHeight() or 36) - 6)))
@@ -3865,6 +4249,299 @@ local function testFrame(i)
   test.frames[i] = b
   return b
 end
+---------------------------------------------------------------------------
+-- r55: the frame editor window (B-18): one frame, big, on a grid. Click a part (or pick it in the list),
+-- drag it, turn the mouse wheel to size it, set it exactly at the side. Out of combat only.
+---------------------------------------------------------------------------
+do
+local E = S.HAE
+local EW = { sel = nil }
+E.win = EW
+local PSCALE = 2
+-- the preview: a frame of the same make as the real ones, painted with made-up numbers
+local DATA = { name = "Grumbash", cls = "WARRIOR", hp = 6200, max = 8000, role = "TANK", tank = true, debuff = "Magic", hotEnd = 0 }
+local function paintPreview()
+  local b = EW.pv
+  if not b then return end
+  local l = L()
+  b:SetSize(l.w, l.h)
+  local room = select(2, dispelRoom())
+  b:SetScale(max(1, min(PSCALE, 380 / ((l.w or 200) + room * 2 + 10), 300 / (l.h or 40))))
+  test.data[99] = test.data[99] or DATA
+  DATA.hotEnd = GetTime() + 30; DATA.debuff = "Magic"
+  pcall(paintTest, b, 99)
+  b:SetAlpha(1)
+  -- everything at once, so every part can be picked: status, the red word, the debuff type, the rank badge
+  b.status:SetText("Offline")
+  local oor = S.HALOS.texts(b); oor:Show(); oor:SetAlpha(1)
+  b.dispelText:SetText("|cff3399ffMagic|r"); b.dispelText:Show(); b.dispelText:SetAlpha(1)
+  b.badge:SetText("|cffffd100R7|r"); b.badge:Show(); b.badgeBg:Show()
+  -- a Weakened Soul placeholder where the real one goes
+  local fs = b.fakeSoul
+  if not fs then
+    fs = CreateFrame("Frame", nil, b); fs:SetFrameLevel(b.hp:GetFrameLevel() + 5)
+    fs.ring = fs:CreateTexture(nil, "BACKGROUND"); fs.ring:SetPoint("TOPLEFT", -2, 2); fs.ring:SetPoint("BOTTOMRIGHT", 2, -2); fs.ring:SetColorTexture(0.9, 0.15, 0.15, 1)
+    fs.icon = fs:CreateTexture(nil, "ARTWORK"); fs.icon:SetAllPoints(); fs.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    fs.icon:SetTexture(spellIcon(6788))
+    b.fakeSoul = fs
+    E.wrap(fs, "soul", b)
+    S.HARD.icon(fs.icon, nil, fs)
+  end
+  local size, pos = S.HealAssistSoulLook(b)
+  fs:SetSize(size, size); fs:ClearAllPoints(); RAID.placeCorner(fs, b, pos); fs:Show()
+  b.tgt:Show()                                        -- the target outline too (its round line)
+  -- cure buttons: shown, but the catcher takes the clicks
+  pcall(S.HealAssistDispelButtons, b)
+  for _, d in ipairs(b.haDispel or {}) do d:EnableMouse(false) end
+  pcall(S.HARD.under, b)                                -- its pieces got their sizes just now
+end
+EW.paint = paintPreview
+-- the parts on the preview (all regions wrapped with that id whose owner is the preview)
+local function regionsOf(id)
+  local out = {}
+  for r in pairs(E.byId[id] or {}) do local m = E.regs[r]; if m and m.owner == EW.pv and r:IsShown() then out[#out + 1] = r end end
+  return out
+end
+local function rectOf(r)
+  local okL, L1 = pcall(r.GetLeft, r); local okR, R1 = pcall(r.GetRight, r)
+  local okT, T1 = pcall(r.GetTop, r); local okB, B1 = pcall(r.GetBottom, r)
+  if not (okL and okR and okT and okB) then return nil end
+  if not (type(L1) == "number" and type(R1) == "number" and type(T1) == "number" and type(B1) == "number") then return nil end
+  if isSecret(L1) or isSecret(R1) or isSecret(T1) or isSecret(B1) then return nil end
+  local s = r:GetEffectiveScale()
+  return L1 * s, R1 * s, T1 * s, B1 * s
+end
+-- what's under the mouse: the smallest part there
+local function pick()
+  local cx, cy = GetCursorPosition()
+  local best, area
+  for _, p in ipairs(E.PARTS) do
+    for _, r in ipairs(regionsOf(p.id)) do
+      local l1, r1, t1, b1 = rectOf(r)
+      if l1 and cx >= l1 - 2 and cx <= r1 + 2 and cy <= t1 + 2 and cy >= b1 - 2 then
+        local a = (r1 - l1) * (t1 - b1)
+        if not area or a < area then best, area = p.id, a end
+      end
+    end
+  end
+  return best
+end
+local function choose(id)
+  EW.sel = id
+  local f = EW.f
+  local box = EW.box
+  box:ClearAllPoints(); box:Hide()
+  if id then
+    local L0, R0, T0, B0
+    for _, r in ipairs(regionsOf(id)) do
+      local l1, r1, t1, b1 = rectOf(r)
+      if l1 then L0, R0, T0, B0 = min(L0 or l1, l1), max(R0 or r1, r1), max(T0 or t1, t1), min(B0 or b1, b1) end
+    end
+    local st = EW.stage
+    local sl, _, stp = rectOf(st)
+    if L0 and sl then
+      local sc = st:GetEffectiveScale()
+      box:SetPoint("TOPLEFT", st, "TOPLEFT", (L0 - sl) / sc - 3, (T0 - stp) / sc + 3)
+      box:SetSize((R0 - L0) / sc + 6, (T0 - B0) / sc + 6)
+      box:Show()
+    end
+  end
+  for pid, btn in pairs(EW.list) do btn:SetText(pid == id and ("|cffffd100> " .. E.PARTS[pid].label .. " <|r") or E.PARTS[pid].label) end
+  if EW.side then EW.side:Refresh() end
+end
+EW.choose = choose
+local function after() paintPreview(); choose(EW.sel); if S.RefreshHealAssist then pcall(S.RefreshHealAssist, S) end end
+function EW.set(k, v) if not EW.sel then return end E.set(EW.sel, k, v); after() end
+-- sliders and the mouse wheel: the preview at once, the real frames once it stops moving (or on closing)
+EW.wait = {}
+function EW.commit()
+  if combat() then EW.later = true return end
+  for id in pairs(EW.wait) do E.refresh(id) end
+  wipe(EW.wait)
+  if S.RefreshHealAssist then pcall(S.RefreshHealAssist, S) end
+end
+function EW.soon(k, v)
+  local id = EW.sel
+  if not id then return end
+  E.set(id, k, v, true); EW.wait[id] = true
+  paintPreview(); choose(id)
+  EW.tok = (EW.tok or 0) + 1
+  local tok = EW.tok
+  if C_Timer and C_Timer.After then C_Timer.After(0.3, function() if tok == EW.tok then EW.commit() end end) else EW.commit() end
+end
+function EW.afterFight() if EW.later then EW.later = nil; E.refreshAll(); wipe(EW.wait) end end
+local function build()
+  local f = UI:Window("CC_HealAssistEditor", "HealAssist - edit the look", 700, 470)
+  EW.f = f
+  f:SetScript("OnHide", function()
+    EW.on = false
+    local d = EW.drag
+    EW.drag = nil
+    if d and d.moved then EW.wait[d.id] = true end     -- a drag cut short still reaches the real frames
+    if next(EW.wait) then EW.commit() end
+  end)
+  -- the stage: a dark grid with the frame in the middle
+  local stage = CreateFrame("Frame", nil, f)
+  stage:SetPoint("TOPLEFT", 14, -44); stage:SetSize(430, 360)
+  local bg = stage:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.04, 0.04, 0.05, 1)
+  for i = 1, 21 do
+    local v = stage:CreateTexture(nil, "BORDER"); v:SetColorTexture(1, 1, 1, i == 11 and 0.12 or 0.05); v:SetWidth(1)
+    v:SetPoint("TOP", stage, "TOPLEFT", (i - 1) * 21.5, 0); v:SetPoint("BOTTOM", stage, "BOTTOMLEFT", (i - 1) * 21.5, 0)
+  end
+  for i = 1, 17 do
+    local h = stage:CreateTexture(nil, "BORDER"); h:SetColorTexture(1, 1, 1, i == 9 and 0.12 or 0.05); h:SetHeight(1)
+    h:SetPoint("LEFT", stage, "TOPLEFT", 0, -(i - 1) * 22.5); h:SetPoint("RIGHT", stage, "TOPRIGHT", 0, -(i - 1) * 22.5)
+  end
+  EW.stage = stage
+  local pv = CreateFrame("Button", nil, stage)
+  pv.fakeIndex = 99; pv.haPreview = true
+  styleKid(pv)
+  pv:SetScale(PSCALE); pv:SetPoint("CENTER", stage, "CENTER", 0, 0)
+  pv:EnableMouse(false)
+  EW.pv = pv
+  -- the catcher: takes every click on the stage (the preview's own buttons stay still)
+  local catch = CreateFrame("Button", nil, stage)
+  catch:SetAllPoints(stage); catch:SetFrameLevel(pv:GetFrameLevel() + 40)
+  catch:RegisterForClicks("LeftButtonUp")
+  catch:EnableMouseWheel(true)
+  catch:SetScript("OnMouseDown", function(_, btn)
+    if btn ~= "LeftButton" then return end
+    local id = pick()
+    choose(id)
+    if id then
+      local v = E.get(id) or {}
+      local cx, cy = GetCursorPosition()
+      EW.drag = { id = id, cx = cx, cy = cy, x = tonumber(v.x) or 0, y = tonumber(v.y) or 0 }
+    end
+  end)
+  catch:SetScript("OnMouseUp", function()
+    local d = EW.drag
+    EW.drag = nil
+    if d and d.moved then E.refresh(d.id); after() end      -- the real frames follow once, on letting go
+  end)
+  catch:SetScript("OnUpdate", function()
+    local d = EW.drag
+    if not d then return end
+    local cx, cy = GetCursorPosition()
+    local s = pv:GetEffectiveScale()
+    local nx, ny = floor(d.x + (cx - d.cx) / s + 0.5), floor(d.y + (cy - d.cy) / s + 0.5)
+    local v = E.get(d.id) or {}
+    if (tonumber(v.x) or 0) ~= nx or (tonumber(v.y) or 0) ~= ny then
+      d.moved = true
+      E.set(d.id, "x", nx ~= 0 and nx or nil, true); E.set(d.id, "y", ny ~= 0 and ny or nil, true)
+      choose(EW.sel)
+    end
+  end)
+  catch:SetScript("OnMouseWheel", function(_, delta)
+    if not EW.sel then return end
+    local v = E.get(EW.sel) or {}
+    local s = max(0.5, min(2.5, (tonumber(v.s) or 1) + delta * 0.05))
+    s = floor(s * 100 + 0.5) / 100
+    EW.soon("s", s ~= 1 and s or nil)
+  end)
+  local box = CreateFrame("Frame", nil, stage, BACKDROP_T)
+  box:SetFrameLevel(catch:GetFrameLevel() + 1)
+  if box.SetBackdrop then box:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 }); box:SetBackdropBorderColor(1, 0.82, 0, 1) end
+  box:EnableMouse(false); box:Hide()
+  EW.box = box
+  local hint = UI:Text(f, "|cffaaaaaaClick a part (or pick it on the right), drag it, mouse wheel = size. It changes on every frame at once.|r", "small")
+  hint:SetPoint("TOPLEFT", stage, "BOTTOMLEFT", 0, -6); hint:SetWidth(430); hint:SetJustifyH("LEFT")
+  -- the side: the parts, then the chosen part's settings
+  local side = CreateFrame("Frame", nil, f)
+  side:SetPoint("TOPLEFT", stage, "TOPRIGHT", 12, 0); side:SetPoint("BOTTOMRIGHT", -14, 50)
+  EW.side = side
+  EW.list = {}
+  for i, p in ipairs(E.PARTS) do
+    local col, row = (i - 1) % 2, floor((i - 1) / 2)
+    local b = UI:Button(side, p.label, 112, 20, function() choose(p.id) end)
+    b:SetPoint("TOPLEFT", col * 116, -row * 23)
+    EW.list[p.id] = b
+  end
+  local y = -floor((#E.PARTS + 1) / 2) * 23 - 8
+  side.title = UI:Text(side, "", "normal"); side.title:SetPoint("TOPLEFT", 0, y); y = y - 22
+  local function sld(label, k, lo, hi, step, def, fmt)
+    local s = UI:Slider(side, 226, label, lo, hi, step, def, function(v)
+      if EW.lock then return end
+      v = floor(v / step + 0.5) * step                    -- (no 1.0000000002 saved)
+      if step < 1 then v = floor(v * 100 + 0.5) / 100 end
+      if math.abs(v - def) < 1e-6 then v = nil end
+      EW.soon(k, v)
+    end, fmt)
+    s:SetPoint("TOPLEFT", 0, y); y = y - 28
+    return s
+  end
+  side.x = sld("Across", "x", -80, 80, 1, 0)
+  side.y = sld("Up / down", "y", -60, 60, 1, 0)
+  side.s = sld("Size", "s", 0.5, 2.5, 0.05, 1, function(v) return floor(v * 100 + 0.5) .. "%" end)
+  side.o = sld("Strength", "o", 0, 1, 0.05, 1, function(v) return floor(v * 100 + 0.5) .. "%" end)
+  side.hide = UI:Check(side, "Hide it", false, function(v) if not EW.lock then EW.set("hide", v or nil) end end)
+  side.hide:SetPoint("TOPLEFT", 0, y); y = y - 26
+  local wl = UI:Text(side, "Shows:", "small"); wl:SetPoint("TOPLEFT", 0, y - 5)
+  side.wl = wl
+  side.when = UI:Dropdown(side, 160, { { value = "always", text = "Always" }, { value = "fight", text = "Only in a fight" }, { value = "calm", text = "Only out of a fight" } }, "always",
+    function(v) if not EW.lock then EW.set("when", v ~= "always" and v or nil) end end)
+  side.when:SetPoint("TOPLEFT", 64, y); y = y - 30
+  side.col = UI:Button(side, "Colour...", 110, 20, function()
+    if not EW.sel then return end
+    local v = E.get(EW.sel) or {}
+    local was = type(v.col) == "table" and { v.col[1], v.col[2], v.col[3] } or nil    -- (nil: the part's own colour)
+    local c = was or { 1, 1, 1 }
+    local id = EW.sel
+    local function got()
+      local r, g, b2 = ColorPickerFrame:GetColorRGB()
+      E.set(id, "col", { floor(r * 1000 + 0.5) / 1000, floor(g * 1000 + 0.5) / 1000, floor(b2 * 1000 + 0.5) / 1000 }); after()
+    end
+    if ColorPickerFrame and ColorPickerFrame.SetupColorPickerAndShow then
+      pcall(ColorPickerFrame.SetupColorPickerAndShow, ColorPickerFrame, { r = c[1], g = c[2], b = c[3], hasOpacity = false, swatchFunc = got,
+        cancelFunc = function() E.set(id, "col", was); after() end })
+    end
+  end)
+  side.col:SetPoint("TOPLEFT", 0, y)
+  side.nocol = UI:Button(side, "Own colour", 110, 20, function() EW.set("col", nil) end)
+  side.nocol:SetPoint("TOPLEFT", 116, y); y = y - 26
+  side.reset = UI:Button(side, "Reset this part", 226, 20, function()
+    if not EW.sel then return end
+    local t = E.eds(); t[EW.sel] = nil; E.refresh(EW.sel); after()
+  end)
+  side.reset:SetPoint("TOPLEFT", 0, y)
+  function side:Refresh()
+    local id = EW.sel
+    local p = id and E.PARTS[id]
+    local v = (id and E.get(id)) or {}
+    self.title:SetText(p and ("|cffffd100" .. p.label .. "|r") or "|cffaaaaaaPick a part|r")
+    EW.lock = true
+    self.x:SetValue(tonumber(v.x) or 0); self.y:SetValue(tonumber(v.y) or 0)
+    self.s:SetValue(tonumber(v.s) or 1); self.o:SetValue(tonumber(v.o) or 1)
+    self.hide:SetChecked(v.hide and true or false); self.when:SetValue(v.when or "always")
+    EW.lock = false
+    local colours = p and (p.kind == "text" or p.kind == "art") and not p.noColour
+    for _, w in ipairs({ self.x, self.y, self.s, self.o, self.hide, self.when, self.reset }) do w:SetShown(p ~= nil) end
+    -- cure buttons can't be taken away in a fight (only faded): an unseen button would still cure on a click
+    local whenOk = p and p.kind ~= "button"
+    self.when:SetShown(whenOk and true or false); self.wl:SetShown(whenOk and true or false)
+    self.col:SetShown(colours and true or false); self.nocol:SetShown(colours and true or false)
+  end
+  local all = UI:Button(f, "Reset everything", 140, 24, function()
+    UI:Confirm("Put every part of the frames back as it came?", function()
+      if combat() then S:Print("HealAssist: after this fight."); return end
+      L().ed = nil; E.refreshAll(); after()
+    end, "Reset")
+  end)
+  all:SetPoint("BOTTOMLEFT", 14, 14)
+  local done = UI:PrimaryButton(f, "Done", 100, 24, function() f:Hide() end)
+  done:SetPoint("BOTTOMRIGHT", -14, 14)
+  f:Hide()
+end
+function EW.open()
+  if combat() then S:Print("HealAssist: the editor opens out of combat only."); return end
+  if not EW.f then build() end
+  EW.on = true
+  EW.f:Show()
+  paintPreview(); choose(EW.sel)
+end
+function EW.close() if EW.f and EW.f:IsShown() then EW.f:Hide() end end
+end
+
 function S.HealAssistTestOn() return test.on end
 function S.HealAssistTest(on, size)
   if on and combat() then S:Print("HealAssist: test mode works out of combat only.") return end
@@ -4328,6 +5005,8 @@ end
 S:On("PLAYER_REGEN_DISABLED", function()
   -- the last moment we may still change clicks (they keep what they cast; nothing depends on health)
   S.HAG.fighting = true                  -- (InCombatLockdown is still false here)
+  if S.HAE.win.on then S.HAE.win.close(); S:Print("HealAssist: the editor closed (combat).") end
+  pcall(S.HAE.fightChanged)                         -- r55: parts set to show only in / out of a fight
   if not header then return end
   if S.HAG.LM.on then S.HAG.layout(false); S:Print("HealAssist: layout mode closed (combat).") end
   if test.on then S.HealAssistTest(false); S:Print("HealAssist: test mode ended (combat).") end
@@ -4338,6 +5017,9 @@ S:On("PLAYER_REGEN_DISABLED", function()
 end)
 S:On("PLAYER_REGEN_ENABLED", function()
   S.HAG.fighting = false
+  pcall(S.HAE.fightChanged)
+  pcall(S.HARD.afterFight)                          -- r55: corners that had to wait for the fight
+  pcall(S.HAE.win.afterFight)                       -- r55: editor changes that had to wait
   if not header then return end
   if pending then applyLayout() end
   S.HAG.fade(false)
@@ -5098,7 +5780,11 @@ local function buildLook(p)
   p.eui:SetPoint("TOPLEFT", 300, y + 26)
   p.layoutBtn = UI:Button(p, "Layout mode...", 150, 22, function() if not combat() and win then win:Hide() end; S.HAG.layout(true) end,
     { "Move the frames: a block for the party, or one per raid group, on a grid.", "Ctrl or Shift + click picks several blocks to drag together. The 5, 10, 20 and 40 sizes each keep their own layout.", CMD .. " layout" })
-  p.layoutBtn:SetPoint("TOPLEFT", 16, y); y = y - 26
+  p.layoutBtn:SetPoint("TOPLEFT", 16, y)
+  -- r55 (B-18): the editor
+  p.editBtn = UI:Button(p, "Edit the look...", 120, 22, function() if not combat() and win then win:Hide() end; S.HAE.win.open() end,
+    { "Every part of the frames: click it in a big preview, drag it, size it, fade it, hide it, colour it, show it only in or out of a fight.", "It changes on every frame at once.", CMD .. " edit" })
+  p.editBtn:SetPoint("TOPLEFT", 172, y); y = y - 26
   p.checks.deadRes = UI:Check(p, "Click a dead person to revive", L().deadRes, function(v) L().deadRes = v; refreshAll() end,
     "Any click on a dead person's frame casts your revive (Ancestral Spirit, Resurrection, Redemption or Rebirth) - any button, any modifier, also in combat.")
   p.checks.deadRes:SetPoint("TOPLEFT", 300, y + 26)
@@ -5141,6 +5827,13 @@ local function buildLook(p)
   -- role icon size: the heal-over-time row in the top left moves with it, so its frames are refreshed too
   p.sliders.roleSize = UI:Slider(p, W - 40, "Role icon size", 8, 28, 1, L().roleSize, function(v) L().roleSize = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
   p.sliders.roleSize:SetPoint("TOPLEFT", 16, y); y = y - 28
+  -- r55 (B-18): round corners for the frames' boxes, bars and icons; CollectiveUI's number wins when it sets one
+  p.round = UI:Slider(p, W - 40, "Corner roundness", 0, 12, 1, (S.HARD.value()), function(v)
+    local cur, hub = S.HARD.value()
+    if hub then p.round:SetValue(cur) return end       -- CollectiveUI's number is the one used: the slider shows it
+    L().round = v; S.HARD.all()
+  end)
+  p.round:SetPoint("TOPLEFT", 16, y); y = y - 28
   local ol = UI:Text(p, "Layout:", "small"); ol:SetPoint("TOPLEFT", 16, y - 5)
   p.orient = UI:Dropdown(p, 140, { { value = "cols", text = "Columns (down)" }, { value = "rows", text = "Rows (across)" } }, L().orient,
     function(v) L().orient = v; applyLayout(); if S.HAG.LM.on then S.HAG.LM.refresh() end end)
@@ -5184,6 +5877,9 @@ local function buildLook(p)
     if rk == "WG" then self.reachYd:SetValue(L().reachWG) else self.reachYd:SetValue(L().reachCH) end
     if self.reachYd.label then self.reachYd.label:SetText(rk == "WG" and "Wild Growth reach (yd)" or "Chain Heal jump (yd)") end
     self.test:SetText(test.on and "Stop test mode" or "Test mode"); self.tsize:SetValue(test.size)
+    local rv, hub = S.HARD.value()
+    self.round:SetValue(rv)
+    if self.round.label then self.round.label:SetText(hub and "Roundness |cffaaaaaa(CollectiveUI)|r" or "Corner roundness") end
     self.status:SetText("")
   end
 end
@@ -5740,10 +6436,11 @@ hotReportBody = function(out)
   for k, c2 in pairs(counts) do parts[#parts + 1] = k .. "=" .. c2 end
   out("roles in the group: %s", table.concat(parts, ", "))
 end
-S:AddCommand("heal", "[layout|check|test|preview|ladder|spells|hots]", "HealAssist: healing frames with click casting and rank click areas", function(rest)
+S:AddCommand("heal", "[layout|edit|check|test|preview|ladder|spells|hots]", "HealAssist: healing frames with click casting and rank click areas", function(rest)
   rest = S.Trim(rest or ""):lower()
   if rest == "preview" then S.HealAssistTest() return end
   if rest == "layout" or rest == "move" then S.HAG.layout() return end
+  if rest == "edit" or rest == "editor" then S.HAE.win.open() return end
   if rest == "spells" then S:ShowHealAssistSpells() return end
   if rest == "hots" then S.HealAssistHotReport() return end
   if rest == "ladder" then if combat() then S:Print("HealAssist: after combat.") else S.HealAssistLadder() end return end

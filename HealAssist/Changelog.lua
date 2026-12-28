@@ -10,6 +10,8 @@ S.Changelog = {
   { v = "next",
     added = {
       "Out of range or out of line of sight: HealAssist's frames fade and show OOR or LOS in red in the middle, so you know which it is. Line of sight shows for a few seconds after a heal you click fails with \"not in line of sight\" (the game doesn't tell addons otherwise). Frames tab: \"Red OOR / LOS text in the middle\".",
+      "Edit the look (Frames tab or /healassist edit): click any part of the frames in a big preview - name, health text, role icon, timers, debuff icons, cure buttons, OOR / LOS and more - then drag it, size it, fade it, hide it, colour it or show it only in or out of a fight.",
+      "Round corners for the frames, bars and icons: Frames tab, Corner roundness (0-12, 5 to start). When CollectiveUI sets one roundness for all its addons, that one is used.",
     },
     fixed = {
       "Group frames after the first one stayed white with no name (and test mode broke) - fixed. A frame that can't be drawn no longer stops the others.",
