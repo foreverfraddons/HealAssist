@@ -7,7 +7,8 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next",
+  { v = "next" },
+  { v = "1.1.0",
     changed = {
       "HealAssist is out of beta: this is its first full release.",
       "Using HealAssist on EllesmereUI's frames is no longer a test feature (Frames tab, \"Use on EllesmereUI's frames\").",
