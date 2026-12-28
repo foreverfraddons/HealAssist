@@ -260,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 62, "revision line registered")
+check(S.rev == 63, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -1131,7 +1131,8 @@ end
 -- r44: a click anywhere on a dead person's frame casts your revive (secure snippet, also in combat)
 do
   local LK = S.db.global.healAssist.look
-  known[20610] = true; NAMES[20610] = "Ancestral Spirit"
+  known[20610] = true; NAMES[20610] = "Ancestral Spirit"; S.HAResCache = nil
+  local RES = (LK.castBy == "name") and "Ancestral Spirit(Rank 3)" or 20610   -- r63: the highest rank known (here rank 3)
   local deadU = {}
   SecureCmdOptionParse = function(txt)
     local u = txt:match("^%[@([^,]+),dead%]")
@@ -1140,38 +1141,38 @@ do
   inCombat = false; secretMode = false
   local kb = kid("party1")
   fire("PLAYER_REGEN_ENABLED")
-  check(kb.__attr["ha-res"] == "Ancestral Spirit", "r44: frames know your revive: " .. tostring(kb.__attr["ha-res"]))
+  check(kb.__attr["ha-res"] == RES, "r44/r63: frames know your revive, highest rank: " .. tostring(kb.__attr["ha-res"]))
   check(kb.__clicks and #kb.__clicks >= 1, "r44: frame clicks wrapped for the revive")
   local before1, before2 = kb.__attr.spell1, kb.__attr["shift-spell2"]
   fire("PLAYER_REGEN_DISABLED"); inCombat = true
   deadU.party1 = true
   click(kb, "LeftButton")
-  check(kb.__attr.type1 == "spell" and kb.__attr.spell1 == "Ancestral Spirit", "r44: dead + left click = Ancestral Spirit (in combat)")
+  check(kb.__attr.type1 == "spell" and kb.__attr.spell1 == RES, "r44: dead + left click = Ancestral Spirit (in combat)")
   mods.shift = true; click(kb, "RightButton"); mods.shift = false
-  check(kb.__attr["shift-spell2"] == "Ancestral Spirit", "r44: dead + shift-right click = Ancestral Spirit too")
+  check(kb.__attr["shift-spell2"] == RES, "r44: dead + shift-right click = Ancestral Spirit too")
   local z = kb.haZones and kb.haZones[1]
   if z and z.__clicks then
     z.GetParent = function() return kb end
     click(z, "LeftButton")
-    check(z.__attr.spell1 == "Ancestral Spirit", "r44: a click on a rank zone of a dead person = revive")
+    check(z.__attr.spell1 == RES, "r44: a click on a rank zone of a dead person = revive")
   end
   click(kb, "hakey1")
-  check(kb.__attr["spell-hakey1"] == "Ancestral Spirit", "r44: a hover key on a dead person = revive")
+  check(kb.__attr["spell-hakey1"] == RES, "r44: a hover key on a dead person = revive")
   deadU.party1 = nil
   click(kb, "LeftButton")
-  check(kb.__attr.spell1 ~= "Ancestral Spirit" and kb.__attr["ha-deadclick"] == nil, "r44: alive again -> left click heals again: " .. tostring(kb.__attr.spell1))
+  check(kb.__attr.spell1 ~= RES and kb.__attr["ha-deadclick"] == nil, "r44: alive again -> left click heals again: " .. tostring(kb.__attr.spell1))
   -- shift+ctrl combo uses the game's prefix order
   deadU.party1 = true
   mods.shift, mods.ctrl = true, true; click(kb, "LeftButton"); mods.shift, mods.ctrl = false, false
-  check(kb.__attr["ctrl-shift-spell1"] == "Ancestral Spirit", "r44: a Ctrl+Shift click on a dead person = revive")
+  check(kb.__attr["ctrl-shift-spell1"] == RES, "r44: a Ctrl+Shift click on a dead person = revive")
   -- r45: Alt + left click is reserved for target - also on a dead person (no revive)
   mods.alt = true; click(kb, "LeftButton"); mods.alt = false
-  check(routed(kb, "alt-type1", "target") and kb.__attr["alt-spell1"] ~= "Ancestral Spirit" and kb.__attr["ha-sv-alt-type1"] == nil,
+  check(routed(kb, "alt-type1", "target") and kb.__attr["alt-spell1"] ~= RES and kb.__attr["ha-sv-alt-type1"] == nil,
     "r45: dead + alt-left = target, not revive: " .. tostring(kb.__attr["alt-type1"]) .. " / " .. tostring(kb.__attr["alt-spell1"]))
   mods.alt, mods.ctrl = true, true; click(kb, "LeftButton"); mods.alt, mods.ctrl = false, false
-  check(kb.__attr["alt-ctrl-spell1"] == "Ancestral Spirit", "r45: alt+ctrl-left on a dead person still revives (only plain alt-left is reserved)")
+  check(kb.__attr["alt-ctrl-spell1"] == RES, "r45: alt+ctrl-left on a dead person still revives (only plain alt-left is reserved)")
   mods.alt = true; click(kb, "RightButton"); mods.alt = false
-  check(kb.__attr["alt-spell2"] == "Ancestral Spirit", "r45: alt-right on a dead person still revives")
+  check(kb.__attr["alt-spell2"] == RES, "r45: alt-right on a dead person still revives")
   -- the addon rewrote the click while they were dead (a changed bind): no stale restore
   click(kb, "LeftButton")
   SAVED_OLD = kb.__attr["ha-sv-spell1"]
@@ -1186,7 +1187,30 @@ do
   LK.deadRes = false; fire("PLAYER_REGEN_ENABLED")
   check(kb.__attr["ha-res"] == nil, "r44: switched off -> no revive on dead frames")
   LK.deadRes = true; fire("PLAYER_REGEN_ENABLED")
-  known[20610] = nil; fire("PLAYER_REGEN_ENABLED")
+  -- r63: with several ranks known, the highest one (by name or by id, as the heals)
+  known[2008], known[20609], known[20777] = true, true, true; NAMES[2008], NAMES[20777] = "Ancestral Spirit", "Ancestral Spirit"; S.HAResCache = nil
+  local cb = LK.castBy
+  LK.castBy = "id"; check(S.HealAssistRaid.revive() == 20777, "r63: the highest rank you know (id): " .. tostring(S.HealAssistRaid.revive()))
+  LK.castBy = "name"; check(S.HealAssistRaid.revive() == "Ancestral Spirit(Rank 5)", "r63: the highest rank you know (by name): " .. tostring(S.HealAssistRaid.revive()))
+  LK.castBy = cb
+  known[2008], known[20609], known[20777] = nil, nil, nil; S.HAResCache = nil
+  -- r63: druids - the highest Rebirth whose seed is in the bags
+  local RAIDT = S.HealAssistRaid
+  local oldCls, oldCount = UnitClass, GetItemCount
+  UnitClass = function() return "Druid", "DRUID" end
+  local bag = { [17036] = 2 }                            -- Ashwood Seeds = rank 3
+  GetItemCount = function(id) return bag[id] or 0 end
+  known[20484], known[20739], known[20742], known[20747], known[20748] = true, true, true, true, true
+  NAMES[20742], NAMES[20484], NAMES[20748] = "Rebirth", "Rebirth", "Rebirth"
+  LK.castBy = "id"; S.HAResCache = nil
+  check(RAIDT.revive() == 20742, "r63: a druid with only Ashwood Seeds gets Rebirth rank 3: " .. tostring(RAIDT.revive()))
+  bag[17038] = 1; fire("BAG_UPDATE_DELAYED")
+  check(RAIDT.revive() == 20748, "r63: Ironwood Seeds in the bags -> rank 5: " .. tostring(RAIDT.revive()))
+  bag = {}; fire("BAG_UPDATE_DELAYED")
+  check(RAIDT.revive() == 20748, "r63: no seeds at all -> the highest rank still")
+  known[20484], known[20739], known[20742], known[20747], known[20748] = nil, nil, nil, nil, nil
+  UnitClass, GetItemCount = oldCls, oldCount; LK.castBy = cb; S.HAResCache = nil
+  known[20610] = nil; S.HAResCache = nil; fire("PLAYER_REGEN_ENABLED")
   check(kb.__attr["ha-res"] == nil, "r44: no revive learned -> clicks unchanged")
   SecureCmdOptionParse = nil
 end
@@ -2201,7 +2225,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 62, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 63, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)

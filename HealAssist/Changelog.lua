@@ -18,6 +18,7 @@ S.Changelog = {
       "Cure buttons on EllesmereUI's frames (with \"Use on EllesmereUI's frames\" on): beside their frames, or inside the bottom-right corner of their health bar with their whole frame lighting up in the debuff's colour (\"Edge\") - chosen separately for a party and raids of 10, 20 and 40 (Auras tab, \"On EllesmereUI\"). They follow the person when EllesmereUI moves people around.",
     },
     fixed = {
+      "A click on a dead person's frame now casts the highest rank of your revive you know (it took Rank 1); druids get the highest Rebirth whose seed is in their bags.",
       "Group frames after the first one stayed white with no name (and test mode broke) - fixed. A frame that can't be drawn no longer stops the others.",
     },
   },

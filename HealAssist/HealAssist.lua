@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 62
+local REV = 63
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -181,6 +181,7 @@ local rankCache
 local rankOff = function() return nil end        -- set once the settings exist (below spellCfg)
 local function buildRanks()
   rankCache = {}
+  S.HAResCache = nil                     -- r63: the revive's rank is worked out again too
   S.HealAssistHotDirty = true            -- the heal-over-time spell list follows the ranks
   local book = scanBook()
   local off = {}
@@ -2140,12 +2141,41 @@ local REVIVE = {
   PALADIN = { 7328, 10322, 10324, 20772, 20773 },    -- Redemption
   DRUID = { 20484, 20739, 20742, 20747, 20748 },     -- Rebirth (also in combat)
 }
+RAID.RESEEDS = { DRUID = { 17034, 17035, 17036, 17037, 17038 } }   -- Maple, Stranglethorn, Ashwood, Hornbeam, Ironwood Seed
+-- r63 (user: "should use highest rank of revive available, they all have the same mana cost"): the highest rank
+-- you know (it went by the first rank found before, so it cast Rank 1), as "Name(Rank N)" or its spell id like the heals
 function RAID.revive()
   if not L().deadRes then return nil end
-  for _, id in ipairs(REVIVE[myClass()] or {}) do
-    if knownID(id) then return spellName(id) end
+  local c = S.HAResCache
+  if c == nil or c.by ~= L().castBy then
+    c = { by = L().castBy }
+    local ids = REVIVE[myClass()] or {}
+    local best, bestR, name
+    -- the spellbook first (WoW Forever may number them differently), then the known ids, highest first
+    for _, id0 in ipairs(ids) do name = name or spellName(id0) end
+    local book = name and scanBook()[name:lower()]
+    -- druids: each Rebirth rank takes its own seed - the highest rank whose seed is in your bags (else the highest)
+    local seeds = RAID.RESEEDS[myClass()]
+    local function have(r)
+      if not seeds or not seeds[r] then return true end
+      local n = (C_Item and C_Item.GetItemCount and try(C_Item.GetItemCount, seeds[r])) or (GetItemCount and try(GetItemCount, seeds[r])) or 0
+      return type(n) == "number" and not isSecret(n) and n > 0
+    end
+    local all = {}
+    if book then for r, id in pairs(book) do all[#all + 1] = { r, id } end end
+    if #all == 0 then for i = 1, #ids do if knownID(ids[i]) then all[#all + 1] = { i, ids[i] } end end end
+    table.sort(all, function(a, b) return a[1] > b[1] end)
+    for _, e in ipairs(all) do if have(e[1]) then best, bestR = e[2], e[1]; break end end
+    if not best and all[1] then best, bestR = all[1][2], all[1][1] end
+    c.seeds = seeds and true or nil
+    if best then
+      local nm = spellName(best) or name
+      if c.by == "name" and nm then c.v = nm .. "(Rank " .. bestR .. ")" else c.v = best end
+      c.rank = bestR
+    end
+    S.HAResCache = c
   end
-  return nil
+  return c.v
 end
 -- the magnifier's size / side / on-off (out of combat)
 function RAID.layoutMag()
@@ -5950,6 +5980,7 @@ function S.HealAssistLastCast() return lastCast end
 ---------------------------------------------------------------------------
 refreshRanks = function()
   rankCache = nil
+  S.HAResCache = nil                 -- r63: the revive's rank too
   wipe(rwCache); rwAt = nil          -- rank windows follow the ranks in use at once (not next frame)
   dispelCache = nil
   if header and not combat() then applyLayout() end
@@ -5992,6 +6023,8 @@ end
 for _, ev in ipairs({ "SPELLS_CHANGED", "LEARNED_SPELL_IN_TAB", "PLAYER_LEVEL_UP" }) do
   S:On(ev, ranksSoon)
 end
+-- r63: a druid's seeds came or went: Rebirth's rank again (the frames pick it up on their next out-of-combat pass)
+S:On("BAG_UPDATE_DELAYED", function() local c = S.HAResCache; if c and c.seeds then S.HAResCache = nil end end)
 -- health changes repaint that frame at once (bar + text + combat badge), in and out of combat
 local function onHealth(_, u)
   if u == "player" and S.HealAssistSelfBtn and S.HealAssistSelfBtn:IsShown() then
