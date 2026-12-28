@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 61
+local REV = 62
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -4459,11 +4459,12 @@ local function panel()
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", function(self) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-  if f.SetBackdrop then
+  if UI.Popup then UI:Popup(f)                      -- r62: Questicus' look
+  elseif f.SetBackdrop then
     f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
     f:SetBackdropColor(0.05, 0.05, 0.06, 0.95); f:SetBackdropBorderColor(0.31, 0.82, 0.77, 1)
   end
-  local title = UI:Text(f, "|cff4fd1c5HealAssist layout|r", "normal"); title:SetPoint("TOP", 0, -10)
+  local title = UI:Text(f, S.HALook and S.HALook.In("gold", "HealAssist layout") or "|cff4fd1c5HealAssist layout|r", "normal"); title:SetPoint("TOP", 0, -10)
   f.which = UI:Text(f, "", "small"); f.which:SetPoint("TOPLEFT", 14, -32); f.which:SetWidth(292); f.which:SetJustifyH("LEFT")
   if f.which.SetWordWrap then f.which:SetWordWrap(false) end
   f.sizes = {}
@@ -4505,7 +4506,8 @@ panelRefresh = function()
   f.note:SetText((k ~= "5" and not G.split()) and "|cffffd100Sort is \"Same, whole raid in one list\", so the raid is one block. Pick \"Tanks top, healers bottom\" or \"Off\" (Frames tab) to move groups one by one.|r" or "")
   for kk, b in pairs(f.sizes) do
     local t = (kk == "5") and "5 (party)" or kk
-    b:SetText(kk == k and ("|cffffd100> " .. t .. " <|r") or t)
+    if b.SetKind then b:SetKind(kk == k and "sel" or nil); b:SetText(t)      -- r62: the picked one as Questicus shows it
+    else b:SetText(kk == k and ("|cffffd100> " .. t .. " <|r") or t) end
   end
 end
 function G.layout(on)
@@ -5215,7 +5217,10 @@ local function choose(id)
       box:Show()
     end
   end
-  for pid, btn in pairs(EW.list) do btn:SetText(pid == id and ("|cffffd100> " .. E.PARTS[pid].label .. " <|r") or E.PARTS[pid].label) end
+  for pid, btn in pairs(EW.list) do
+    if btn.SetKind then btn:SetKind(pid == id and "sel" or nil); btn:SetText(E.PARTS[pid].label)   -- r62: Questicus' picked look
+    else btn:SetText(pid == id and ("|cffffd100> " .. E.PARTS[pid].label .. " <|r") or E.PARTS[pid].label) end
+  end
   if EW.side then EW.side:Refresh() end
 end
 EW.choose = choose
@@ -5253,6 +5258,7 @@ local function build()
   local stage = CreateFrame("Frame", nil, f)
   stage:SetPoint("TOPLEFT", 14, -44); stage:SetSize(430, 360)
   local bg = stage:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.04, 0.04, 0.05, 1)
+  if UI.Inset then UI:Inset(stage); bg:SetColorTexture(0, 0, 0, 0) end   -- r62: Questicus' dark inset box
   for i = 1, 21 do
     local v = stage:CreateTexture(nil, "BORDER"); v:SetColorTexture(1, 1, 1, i == 11 and 0.12 or 0.05); v:SetWidth(1)
     v:SetPoint("TOP", stage, "TOPLEFT", (i - 1) * 21.5, 0); v:SetPoint("BOTTOM", stage, "BOTTOMLEFT", (i - 1) * 21.5, 0)
@@ -7279,14 +7285,17 @@ local function goToHit(hit)
 end
 S.HealAssistSearchGo = goToHit
 local function buildSearch()
-  local box = UI:Edit(win, 170, 22, "Search settings...", function(self) local hits = searchSettings(self:GetText()); if hits[1] then goToHit(hits[1]); win.searchList:Hide() end end)
-  box:SetPoint("TOPRIGHT", -14, -40)
+  local nav = win.nav
+  local box = UI:Edit(nav or win, nav and (nav:GetWidth() - 12) or 170, nav and 24 or 22, "Search settings...", function(self) local hits = searchSettings(self:GetText()); if hits[1] then goToHit(hits[1]); win.searchList:Hide() end end)
+  if nav then box:SetPoint("TOPLEFT", 6, -6) else box:SetPoint("TOPRIGHT", -14, -40) end   -- r62: on top of the sections
   box:SetFrameLevel((win.tabs:GetFrameLevel() or 1) + 5)
   win.search = box
   local list = CreateFrame("Frame", nil, win, BACKDROP_T)
-  list:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 0, -2); list:SetWidth(300)
+  if nav then list:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -2) else list:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 0, -2) end
+  list:SetWidth(300)
   list:SetFrameLevel((win:GetFrameLevel() or 1) + 60)
-  if list.SetBackdrop then
+  if UI.Popup then UI:Popup(list)
+  elseif list.SetBackdrop then
     list:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
     list:SetBackdropColor(0.05, 0.05, 0.06, 0.97); list:SetBackdropBorderColor(C(UI:Theme().gold))
   end
@@ -7303,6 +7312,7 @@ local function buildSearch()
         r = CreateFrame("Button", nil, list)
         r:SetHeight(20); r:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 20); r:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 20)
         r.hl = r:CreateTexture(nil, "HIGHLIGHT"); r.hl:SetAllPoints(); r.hl:SetColorTexture(1, 0.82, 0, 0.15)
+        if S.HALook then local a = S.HALook.c.accent; r.hl:SetColorTexture(a[1], a[2], a[3], 0.15) end   -- r62
         r.text = UI:Text(r, "", "small"); r.text:SetPoint("LEFT", 6, 0); r.text:SetPoint("RIGHT", -6, 0); r.text:SetJustifyH("LEFT")
         if r.text.SetWordWrap then r.text:SetWordWrap(false) end
         r:SetScript("OnClick", function(self) if self.hit then goToHit(self.hit); list:Hide(); box:ClearFocus() end end)
@@ -7540,22 +7550,33 @@ function S.HAP.build(p)
 end
 
 local function build()
-  win = UI:Window("CC_HealAssist", "HealAssist", W, H)
+  -- r62 (user: "all the menus need the same looks as questicus"): with Questicus' kit (Look.lua, standalone) the
+  -- sections go down the left as in Questicus' big window, the search box on top of them; the pages keep their size
+  local navW = UI.NavTabs and 150 or 0
+  win = UI:Window("CC_HealAssist", "HealAssist", W + navW, navW > 0 and (H - 36) or H)
   local names = { "Clicks", "Ranks", "Frames", "Auras", "Raid", "Profiles" }
   local builders = { buildClicks, buildRanks, buildLook, buildDispels, buildRaid, S.HAP.build }
   for i = 1, #names do
     local p = CreateFrame("Frame", nil, win)
-    p:SetPoint("TOPLEFT", 0, -70); p:SetPoint("BOTTOMRIGHT", 0, 0)
+    if navW > 0 then p:SetPoint("TOPLEFT", navW, -34) else p:SetPoint("TOPLEFT", 0, -70) end
+    p:SetPoint("BOTTOMRIGHT", 0, 0)
     p:Hide()
     builders[i](p)
     panes[i] = p
   end
   win.pages = panes
-  win.tabs = UI:SubTabs(win, names, function(i)
+  local function pick(i)
     for j, p in ipairs(panes) do p:SetShown(i == j) end
     if panes[i].Refresh then panes[i]:Refresh() end
-  end)
-  win.tabs:SetPoint("TOPLEFT", 14, -38); win.tabs:SetPoint("TOPRIGHT", -14, -38)
+  end
+  if navW > 0 then
+    win.tabs = UI:NavTabs(win, names, pick, navW - 14, 40)
+    win.tabs:SetPoint("TOPLEFT", 10, -34); win.tabs:SetPoint("BOTTOMLEFT", 10, 12)
+    win.nav = win.tabs
+  else
+    win.tabs = UI:SubTabs(win, names, pick)
+    win.tabs:SetPoint("TOPLEFT", 14, -38); win.tabs:SetPoint("TOPRIGHT", -14, -38)
+  end
   TABNAMES = names
   win.tabs:Select(1)
   buildSearch()

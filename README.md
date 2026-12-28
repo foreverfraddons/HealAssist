@@ -9,6 +9,7 @@ HealBot-style healing frames for **World of Warcraft: Forever**, with click cast
 - **Click casting:** every mouse button with Shift, Ctrl or Alt can be bound, except Alt + left click, which always targets the person. A click can cast the rank by where you click on the bar, a fixed rank, the max rank, target the person or open their menu.
 - **Rank click areas:** each spell has steps, set by dragging pins on a bar; they decide where each rank's click area starts. Single ranks can be switched off (for example only use 3, 5 and 8).
 - **Settings search:** a search box at the top of the settings window jumps to any setting.
+- **Questicus' look:** every window is drawn like Questicus' (sections down the left, its buttons, ticks, sliders and dropdowns); with Questicus installed it uses Questicus' colours, corners and font.
 - **Rank zones:** the health bar is split into click areas, and each area casts its rank. This works in combat. WoW Forever hides health from addons, so nothing guesses the rank from health - the rank comes from where you click.
 - **Rank ladder:** Shift and Ctrl + left click are set to two ranks, and plain left click casts the rank by where you click on the bar. Letter badges on raid frames show which click fits the health you see.
 - **Group heals:** Chain Heal, Prayer of Healing and Wild Growth can go on any click.

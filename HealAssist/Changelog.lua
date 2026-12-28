@@ -9,6 +9,7 @@ if S.yield then return end
 S.Changelog = {
   { v = "next",
     added = {
+      "Every HealAssist window now has Questicus' look: its window, buttons, tick boxes, sliders and dropdowns, and the settings sections down the left with the search box on top. With Questicus installed it takes Questicus' colours, corners and font, and follows them when you change them there. The healing frames keep their own look. Windows move by their title bar, as in Questicus.",
       "Out of range or out of line of sight: HealAssist's frames fade and show OOR or LOS in red in the middle, so you know which it is. Line of sight shows for a few seconds after a heal you click fails with \"not in line of sight\" (the game doesn't tell addons otherwise). Frames tab: \"Red OOR / LOS text in the middle\".",
       "Edit the look (Frames tab or /healassist edit): click any part of the frames in a big preview - name, health text, role icon, timers, debuff icons, each cure button on its own, OOR / LOS and more - then drag it, size it, fade it, hide it, colour it or show it only in or out of a fight. Party frames and raids of 10, 20 and 40 each keep their own changes (a raid size uses the party's until you change it). With HealAssist on EllesmereUI's frames, a switch edits the cure buttons on their frames separately.",
       "Round corners for the frames, bars and icons: Frames tab, Corner roundness (0-12, 5 to start). When CollectiveUI sets one roundness for all its addons, that one is used.",

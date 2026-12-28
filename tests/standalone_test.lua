@@ -215,9 +215,12 @@ end
 -- 1) alone (no Command Center)
 _G.CommandCenter = nil
 local S = {}
-load(S, "Host.lua"); load(S, "UI.lua"); load(S, "Changelog.lua"); load(S, "News.lua"); load(S, "HealAssist.lua")
+load(S, "Host.lua"); load(S, "UI.lua"); load(S, "Look.lua"); load(S, "Changelog.lua"); load(S, "News.lua"); load(S, "HealAssist.lua")
 check(S.yield == false, "standalone runs when Command Center isn't there")
 check(S.UI and S.UI.Window, "UI kit loaded")
+check(S.UI.NavTabs and S.UIBase and S.UI ~= S.UIBase and S.HALook, "r62: Questicus' look kit in front of the UI kit")
+check(S.UI.ICON == S.UIBase.ICON and S.UI.THEMES == S.UIBase.THEMES, "r62: the rest still comes from the UI kit")
+check(S.UI:Theme() == S.UIBase:Theme() or (S.UI:Theme().gold == S.UIBase:Theme().gold), "r62: the healing frames keep the UI kit's colours")
 check(S.HEALASSIST_SPELLS ~= nil and S.HEALASSIST_REV, "HealAssist loaded (rev " .. tostring(S.HEALASSIST_REV) .. ")")
 check(S.UI.MEDIA == "Interface\\AddOns\\HealAssist\\Media\\", "media points at the HealAssist folder")
 event(S, "ADDON_LOADED", "HealAssist")
@@ -249,6 +252,14 @@ check(S.db.global.newsOff == true, "/healassist newsoff")
 check(SlashCmdList.HEALASSIST ~= nil and SLASH_HEALASSIST1 == "/healassist", "/healassist registered")
 SlashCmdList.HEALASSIST("")
 check(_G.CC_HealAssist ~= nil and _G.CC_HealAssist:IsShown(), "/healassist opens the settings window")
+do
+  local w = _G.CC_HealAssist
+  check(w.nav and w.tabs == w.nav and #w.nav.buttons == 6 and w.nav.current == 1, "r62: the sections down the left (Questicus' nav)")
+  check(w.search and w.search.__parent == w.nav, "r62: the search box on top of the sections")
+  check(w.bar and w.headBtns and #w.headBtns == 2, "r62: Questicus' title band, with the Test mode button")
+  w.nav.buttons[3].__scripts.OnClick(w.nav.buttons[3])
+  check(w.nav.current == 3 and w.pages[3]:IsShown() and not w.pages[1]:IsShown(), "r62: picking a section shows its page")
+end
 local before = #chatLines
 SlashCmdList.HEALASSIST("check")
 check(#chatLines > before, "/healassist check runs HealAssist's command")
@@ -266,7 +277,7 @@ _G.CommandCenter = { HEALASSIST_SPELLS = {}, commands = { { cmd = "heal", fn = f
   Print = function() end, ShowHealAssist = function() ranCC = "show" end }
 _G.CC_HealAssistGroup = nil
 local S2 = {}
-load(S2, "Host.lua"); load(S2, "UI.lua"); load(S2, "Changelog.lua"); load(S2, "News.lua"); load(S2, "HealAssist.lua")
+load(S2, "Host.lua"); load(S2, "UI.lua"); load(S2, "Look.lua"); load(S2, "Changelog.lua"); load(S2, "News.lua"); load(S2, "HealAssist.lua")
 check(S2.yield == true, "steps aside when Command Center has HealAssist")
 check(S2.UI == nil and S2.HEALASSIST_SPELLS == nil and S2.News == nil, "UI kit, patch notes and HealAssist don't run twice")
 check(_G.CC_HealAssistGroup == nil, "no second set of frames")

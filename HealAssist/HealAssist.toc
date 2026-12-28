@@ -12,6 +12,7 @@
 
 Host.lua
 UI.lua
+Look.lua
 Changelog.lua
 News.lua
 HealAssist.lua
