@@ -14,7 +14,7 @@ S.Changelog = {
       "Round corners for the frames, bars and icons: Frames tab, Corner roundness (0-12, 5 to start). When CollectiveUI sets one roundness for all its addons, that one is used.",
       "Profiles (new Profiles tab): save whole setups, switch between them, let them switch by themselves with the group size (solo or party, raid up to 10, 20 or 40), and share one as a text string - export what you choose, import with a preview of what it holds.",
       "Tank steps: tanks can get their own rank steps (Ranks tab, \"Steps for: Tanks\"), used on the frames of tanks - their tank role, the raid's Main Tank, or names on your list (also \"treat as tank\" in the right-click menu). Their rank marks show blue.",
-      "Cure buttons on EllesmereUI's frames (with \"Use on EllesmereUI's frames\" on): beside their frames, or as a strip at the right end of their health bar that lights up in the debuff's colour - chosen separately for a party and raids of 10, 20 and 40 (Auras tab, \"On EllesmereUI\"). They follow the person when EllesmereUI moves people around.",
+      "Cure buttons on EllesmereUI's frames (with \"Use on EllesmereUI's frames\" on): beside their frames, or inside the bottom-right corner of their health bar with their whole frame lighting up in the debuff's colour (\"Edge\") - chosen separately for a party and raids of 10, 20 and 40 (Auras tab, \"On EllesmereUI\"). They follow the person when EllesmereUI moves people around.",
     },
     fixed = {
       "Group frames after the first one stayed white with no name (and test mode broke) - fixed. A frame that can't be drawn no longer stops the others.",

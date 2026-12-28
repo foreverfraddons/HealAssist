@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 58
+local REV = 59
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -2339,6 +2339,7 @@ local function updateClicks(b, forCombat)
   if b.haForeign then                -- r57: other addons' frames get cure buttons that follow their person (useparent-unit)
     if S.HealAssistDispelButtons then S.HealAssistDispelButtons(b) end
     if S.HealAssistCureWatch then pcall(S.HealAssistCureWatch, b) end
+    if S.HealAssistEuiWash then pcall(S.HealAssistEuiWash, b) end
     return
   end
   if S.HealAssistDispelButtons then S.HealAssistDispelButtons(b) end
@@ -2929,17 +2930,18 @@ function S.HealAssistDispelButtons(b)
     local d = b.haDispel[i] or makeDispelButton(b, i)
     d:ClearAllPoints()
     if mode == "edge" then
-      -- a strip on the right end of their health bar (split when you have more cures); only the game's
-      -- glow shows it - when it's clear the strip can't be seen (a click there still casts the cure)
-      local hw, hh = hp:GetWidth(), hp:GetHeight()
-      hw = (type(hw) == "number" and not isSecret(hw) and hw > 0) and hw or 80
+      -- r59 (user: "both the normal icons in this corner and light up the whole frame like it normally does
+      -- in our frames"): the cure icons inside the bottom-right corner of their health bar, side by side
+      -- going left; the frame itself gets the debuff colour (S.HealAssistEuiWash)
+      local hh = hp:GetHeight()
       hh = (type(hh) == "number" and not isSecret(hh) and hh > 0) and hh or 30
-      local sw = max(8, min(14, floor(hw * 0.12)))
-      local sh = max(4, floor((hh - (#list - 1)) / #list))
-      d:SetSize(sw, sh)
-      d:SetPoint("TOPRIGHT", hp, "TOPRIGHT", 0, -(i - 1) * (sh + 1))
+      local cs = max(8, min(l.dispelSize or 16, floor(hh * 0.6)))
+      local ed = S.HAE.get("curebtns")
+      if ed and tonumber(ed.s) then cs = max(6, floor(cs * tonumber(ed.s) + 0.5)) end
+      d:SetSize(cs, cs)
+      d:SetPoint("BOTTOMRIGHT", hp, "BOTTOMRIGHT", -2 - (i - 1) * (cs + 2), 2)
       d:SetFrameLevel(max((hp.GetFrameLevel and hp:GetFrameLevel() or 0) + 12, b:GetFrameLevel() + 14))   -- above the rank areas
-      d.icon:Hide(); d.edge:SetAlpha(0)
+      d.icon:Show(); d.edge:SetAlpha(1)
     else
       d:SetSize(size, size)
       local y = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height
@@ -3058,28 +3060,29 @@ local function addSlot(c, key, over, dress)
 end
 -- frame: a wash over the health bar + a small type icon, both tinted / picked by the game
 local function makeFrameWatch(b)
+  local hp = b.haHp or b.hp or b                     -- r59: also another addon's frame (their health bar, haHp)
   local c = newContainer(b)
   if not c then return nil end
   c:SetAllPoints(b)
-  c:SetFrameLevel(b.hp:GetFrameLevel() + 1)
+  c:SetFrameLevel(hp:GetFrameLevel() + 1)
   local btn = addSlot(c, "hadispel", b, function(btn)
     local hold = CreateFrame("Frame", nil, btn)          -- textures live on a child placed on the bar
-    hold:SetAllPoints(b.hp)
-    hold:SetFrameLevel(b.hp:GetFrameLevel() + 2)         -- (r50: above the wash frame: icon + border stay on top)
+    hold:SetAllPoints(hp)
+    hold:SetFrameLevel(hp:GetFrameLevel() + 2)         -- (r50: above the wash frame: icon + border stay on top)
     -- r50: the game owns the alpha of every texture it tints (AddDispelTypeTexture stamps Alpha, VertexColor
     -- and Shown - EllesmereUI_AuraKit notes), so a texture's own SetAlpha was ignored and the wash stayed
     -- solid (user 2026-12-22, tint strength 5%). The wash sits on its own frame and that FRAME's alpha sets
     -- how strong it is.
     local washF = CreateFrame("Frame", nil, btn)
-    washF:SetAllPoints(b.hp)
-    washF:SetFrameLevel(b.hp:GetFrameLevel() + 1)
+    washF:SetAllPoints(hp)
+    washF:SetFrameLevel(hp:GetFrameLevel() + 1)
     washF:SetAlpha(L().dispelWash or 0.15)
     local wash = washF:CreateTexture(nil, "ARTWORK")
     wash:SetAllPoints(washF)
     wash:SetTexture(WHITE)
     btn.haWashF = washF
     btn:AddDispelTypeTexture(wash, { style = STYLE.PreserveAsset or 3, showWhenHarmful = true, customDispelColorMap = dispelColorMap(nil) })
-    pcall(S.HARD.clip, wash, washF)                       -- r55: round corners like the bar
+    if not b.haForeign then pcall(S.HARD.clip, wash, washF) end   -- r55: round corners like the bar (r59: their bars stay square)
     local icon = hold:CreateTexture(nil, "OVERLAY")
     icon:SetSize(14, 14); icon:SetPoint("CENTER", hold, "CENTER", 0, 0)
     btn:AddDispelTypeTexture(icon, { style = STYLE.CustomAsset or 4, showWhenHarmful = true, customDispelAssetMap = iconAssetMap() })
@@ -3095,7 +3098,7 @@ local function makeFrameWatch(b)
       else e:SetPoint("TOPRIGHT"); e:SetPoint("BOTTOMRIGHT"); e:SetWidth(2) end
       if pcall(btn.AddDispelTypeTexture, btn, e, { style = STYLE.PreserveAsset or 3, showWhenHarmful = true, customDispelColorMap = dispelColorMap(nil) }) then
         edges[#edges + 1] = e
-        pcall(S.HARD.clip, e, hold)                         -- r55: the line follows the round corners
+        if not b.haForeign then pcall(S.HARD.clip, e, hold) end   -- r55: the line follows the round corners
       else e:Hide() end
     end
     btn.haHold, btn.haWash, btn.haIcon, btn.haEdges = hold, wash, icon, edges
@@ -3106,18 +3109,17 @@ local function makeFrameWatch(b)
   return c, btn
 end
 -- glow on a cure button, only for the types it cures
-local function makeCureWatch(d, types, strip)
+local function makeCureWatch(d, types)
   local c = newContainer(d)
   if not c then return nil end
   c:SetAllPoints(d)
   c:SetFrameLevel(d:GetFrameLevel() + 2)
   local btn = addSlot(c, "hacure", d, function(btn)
     local hold = CreateFrame("Frame", nil, btn)
-    local o = strip and 0 or 2                           -- r57: a strip inside a bar glows on itself only
-    hold:SetPoint("TOPLEFT", d, "TOPLEFT", -o, o); hold:SetPoint("BOTTOMRIGHT", d, "BOTTOMRIGHT", o, -o)
+    hold:SetPoint("TOPLEFT", d, "TOPLEFT", -2, 2); hold:SetPoint("BOTTOMRIGHT", d, "BOTTOMRIGHT", 2, -2)
     local glow = hold:CreateTexture(nil, "OVERLAY")
     glow:SetAllPoints(hold)
-    glow:SetTexture(WHITE); glow:SetBlendMode("ADD"); glow:SetAlpha(strip and 0.95 or 0.55)
+    glow:SetTexture(WHITE); glow:SetBlendMode("ADD"); glow:SetAlpha(0.55)
     btn:AddDispelTypeTexture(glow, { style = STYLE.PreserveAsset or 3, showWhenHarmful = true, customDispelColorMap = dispelColorMap(types) })
   end)
   if not btn then return nil end
@@ -3496,6 +3498,26 @@ function S.HealAssistAuraWatch(b)
   end
   S.HealAssistCureWatch(b, u, open)
 end
+-- r59: another addon's frame in the "Edge" style gets the debuff colour over its health bar, as ours do
+-- (the wash + the coloured border; no type icon in the middle - their name is there). Tried again by
+-- their frames' own tick while the game keeps aura data closed.
+function S.HealAssistEuiWash(f)
+  if not f or not f.haForeign or combat() then return end
+  local l = L()
+  local want = S.HAP.euiCure() == "edge" and l.dispelEngine and l.dispelColor and engine.ok ~= false
+  if not want then if f.haWatch then f.haWatch:Hide() end return end
+  if not f.haWatch then
+    if not auraOpen() then return end
+    f.haWatch = makeFrameWatch(f)
+  end
+  local c, w = f.haWatch, f.haWatchBtn
+  if not c or not w then return end
+  c:Show()
+  local u = f:GetAttribute("unit")
+  if f.haWatchUnit ~= u then f.haWatchUnit = u; pcall(c.SetUnit, c, u); if c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end end
+  if w.haWashF then w.haWashF:SetAlpha(l.dispelWash or 0.15) end
+  if w.haIcon then w.haIcon:Hide() end
+end
 -- the glow on a frame's cure buttons (r57: also on other addons' frames)
 function S.HealAssistCureWatch(b, u, open)
   if not b or b.fakeIndex or combat() then return end
@@ -3505,10 +3527,10 @@ function S.HealAssistCureWatch(b, u, open)
   local want = l.dispelEngine and (l.dispelColor or l.dispel ~= "off") and engine.ok ~= false
   for _, d in ipairs(b.haDispel or EMPTY_W) do
     if want and d:IsShown() and d.haTypes then
-      local sig = (d.haInfo and d.haInfo.typeList or "") .. (d.haEdgeMode and "|edge" or "")
+      local sig = d.haInfo and d.haInfo.typeList or ""
       if d.haWatch and d.haWatchSig ~= sig then d.haWatch:Hide(); d.haWatch = nil; d.haWatchUnit = nil end
       if not d.haWatch then
-        if open then d.haWatch = makeCureWatch(d, d.haTypes, d.haEdgeMode); d.haWatchSig = sig else waitFor(b) end
+        if open then d.haWatch = makeCureWatch(d, d.haTypes); d.haWatchSig = sig elseif not b.haForeign then waitFor(b) end
       end
       if d.haWatch then
         d.haWatch:Show()
@@ -4590,6 +4612,7 @@ local function unbind(f)
   for i = 1, 5 do f:SetAttribute("ha-sv-type-hakey" .. i, nil); f:SetAttribute("ha-sv-spell-hakey" .. i, nil) end
   for _, z in ipairs(f.haZones or NONE) do z:Hide() end
   for _, d in ipairs(f.haDispel or NONE) do d:Hide(); if d.haWatch then d.haWatch:Hide() end end   -- r57: our cure buttons
+  if f.haWatch then f.haWatch:Hide(); f.haWatchUnit = nil end   -- r59: our debuff colour on their frame
   f.haZoneSig, f.haZonePre, f.haMarkSig = nil, nil, nil
   for _, m in ipairs(f.haMarks or NONE) do m:Hide() end
   for _, m in ipairs(f.haMarkNums or NONE) do m:Hide() end
@@ -6711,7 +6734,7 @@ local function buildDispels(p)
       end)
     d:SetPoint("TOPLEFT", 150 + (i - 1) * 108, y)
     UI:Tip(d, "Cure buttons on EllesmereUI's frames - " .. (e[1] == "5" and "solo or party" or ("raid of up to " .. e[1])), { "With \"Use on EllesmereUI's frames\" on (Frames tab). Each group size keeps its own choice.",
-      "Beside: the same buttons as on HealAssist's frames, beside theirs.", "Edge: a strip at the right end of their health bar lights up in the debuff's colour - click it to cure. That end of the bar casts the cure, not a heal.",
+      "Beside: the same buttons as on HealAssist's frames, beside theirs.", "Edge: the cure icons sit inside the bottom-right corner of their health bar, and their frame lights up in the debuff's colour like HealAssist's frames do. That corner casts the cure, not a heal.",
       "Off: no cure buttons on their frames.", "They follow the person when EllesmereUI moves people around, also in a fight." })
     p.euiBy[e[1]] = d
   end

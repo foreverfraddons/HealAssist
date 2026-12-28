@@ -260,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 58, "revision line registered")
+check(S.rev == 59, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2205,7 +2205,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 58, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 59, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -2337,10 +2337,18 @@ do
   local d = ef.haDispel and ef.haDispel[1]
   check(d and d:GetParent() == ef and d.__attr.unit == nil and d.__attr["useparent-unit"] == true and d.__attr.type1 == "spell", "r57: a cure button on their frame, following its person")
   check(d and d.__shown and d.icon.__shown ~= false, "r57: beside it, with its icon")
+  check(not (ef.haWatch and ef.haWatch.__shown), "r59: beside: no debuff colour on their frame")
+  local realSP = d.SetPoint
+  d.SetPoint = function(self, a, rel, rp, x, y) self.pts = self.pts or {}; table.insert(self.pts, { a, rel, rp, x, y }); return realSP(self, a, rel, rp, x, y) end
   LK.euiCure = "edge"; S.HealAssistRefreshAll()
-  check(d.haEdgeMode and d.icon.__shown == false and d.__w <= 18, "r57: in the bar's edge: a strip without icon (" .. tostring(d.__w) .. " wide)")
+  local pt = d.pts and d.pts[#d.pts]
+  check(d.haEdgeMode and d.icon.__shown ~= false and d.__w == d.__h and d.__w <= 18, "r59: edge: the cure icon itself, square (" .. tostring(d.__w) .. ")")
+  check(pt and pt[1] == "BOTTOMRIGHT" and pt[2] == ef.Health and pt[3] == "BOTTOMRIGHT", "r59: edge: inside the bottom-right corner of their health bar")
+  check(ef.haWatch and ef.haWatch.__shown ~= false and ef.haWatchBtn and ef.haWatchBtn.haWashF, "r59: edge: their frame gets the debuff colour (wash + border)")
+  check(ef.haWatchBtn.haIcon and ef.haWatchBtn.haIcon.__shown == false, "r59: no type icon in the middle of their frame (their name is there)")
   LK.euiCure = "off"; S.HealAssistRefreshAll()
   check(not d.__shown, "r57: off: no buttons on their frames")
+  check(not ef.haWatch.__shown, "r59: off: no debuff colour on their frame")
   LK.euiCure = "beside"; S.HealAssistRefreshAll()
   check(d.__shown and not d.haEdgeMode, "r57: beside again")
   -- r58: a style for each group size
@@ -2383,6 +2391,7 @@ do
   P.delete(pEui)
   S.HAX.set(false)
   check(not d.__shown, "r57: EllesmereUI mode off: our cure buttons go")
+  check(not ef.haWatch.__shown, "r59: EllesmereUI mode off: our debuff colour goes")
   _G.ClickCastFrames = nil
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
