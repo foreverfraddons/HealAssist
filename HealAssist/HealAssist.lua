@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 60
+local REV = 61
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -394,11 +394,11 @@ function P.size()
 end
 -- r58: the cure-button style on EllesmereUI's frames for the group you're in (user: "they can choose which
 -- style of cure in each size of group separately"): look.euiCureBy["5"|"10"|"20"|"40"], else look.euiCure
-function P.euiCure()
+function P.euiCure(key)
   local l = P.h and P.h.look
   if type(l) ~= "table" then return "beside" end
   local by = l.euiCureBy
-  local v = type(by) == "table" and by[P.size()] or nil
+  local v = type(by) == "table" and by[key or P.size()] or nil
   if v ~= "beside" and v ~= "edge" and v ~= "off" then v = l.euiCure end
   if v ~= "beside" and v ~= "edge" and v ~= "off" then v = "beside" end
   return v
@@ -714,6 +714,7 @@ local function cleanRaid(v)
 end
 local LOOKTABLE = { ed = cleanEd, layouts = cleanLayouts, raid = cleanRaid,
   edBy = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "10", "20", "40" }) do if type(v[k]) == "table" then o[k] = cleanEd(v[k]) end end end return o end,
+  edEui = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "5", "10", "20", "40" }) do if type(v[k]) == "table" then o[k] = cleanEd(v[k]) end end end return o end,
   euiCureBy = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "5", "10", "20", "40" }) do if v[k] == "beside" or v[k] == "edge" or v[k] == "off" then o[k] = v[k] end end end return o end,
   groupNick = function(v) local o = {}; if type(v) == "table" then for k, x in pairs(v) do if type(k) == "number" and type(x) == "string" then o[k] = x:gsub("|", ""):sub(1, 24) end end end return o end }
 local function cleanLook(src)
@@ -1387,8 +1388,22 @@ function E.keyFor(b)
   if not E.liveKey then E.liveKey = S.HAP.size() end
   return E.liveKey
 end
-function E.setFor(key, create)
+-- r61: EllesmereUI's frames have their own changes (user: "a toggle to edit the ellesmere look, cause our
+-- frames and the ellesmere frames are different"): look.edEui[size]; a raid size uses the party's EllesmereUI
+-- changes until it gets its own; nothing is taken from HealAssist's own frames (presets to start)
+local NOED = {}
+function E.euiOf(b) return b and (b.haForeign or (b.haPreview and E.pvEui)) and true or false end
+function E.setFor(key, create, eui)
   local l = L()
+  if eui then
+    key = key or "5"
+    local t = type(l.edEui) == "table" and l.edEui or nil
+    if t and type(t[key]) == "table" then return t[key] end
+    if not create then return (t and key ~= "5" and type(t["5"]) == "table") and t["5"] or NOED end
+    if not t then t = {}; l.edEui = t end
+    t[key] = (key ~= "5" and type(t["5"]) == "table") and S.HAP.copy(t["5"]) or {}
+    return t[key]
+  end
   if type(l.ed) ~= "table" then l.ed = {} end
   if key == "5" or key == nil then return l.ed end
   local by = l.edBy
@@ -1398,11 +1413,14 @@ function E.setFor(key, create)
   by[key] = S.HAP.copy(l.ed)
   return by[key]
 end
-function E.own(key) local by = L().edBy; return key == "5" or (type(by) == "table" and type(by[key]) == "table") end
--- the set the editor changes (the size picked in it)
-function E.eds() return E.setFor(E.pvKey or "5", true) end
+function E.own(key, eui)
+  local by = eui and L().edEui or L().edBy
+  return (key == "5" and not eui) or (type(by) == "table" and type(by[key]) == "table")
+end
+-- the set the editor changes (the size picked in it, HealAssist's or EllesmereUI's frames)
+function E.eds() return E.setFor(E.pvKey or "5", true, E.pvEui) end
 function E.get(id, b)
-  local t = E.setFor(E.keyFor(b))
+  local t = E.setFor(E.keyFor(b), false, E.euiOf(b))
   local v = t[id]
   if type(v) ~= "table" and id ~= "curebtns" and isCure(id) then v = t.curebtns end
   return type(v) == "table" and v or nil
@@ -1420,9 +1438,10 @@ local function fight() return (S.HAG and S.HAG.fighting) or combat() end
 local function plain(v) return type(v) == "number" and not isSecret(v) end
 -- how strong a part shows: hidden 0, "only in fights" outside one 0 (the editor's preview shows everything)
 function E.k(m)
+  local pv = m.owner and m.owner.haPreview
+  if pv and E.pvEui and not isCure(m.id) then return 0 end   -- r61: their frame draws its own name, health...
   local v = E.get(m.id, m.owner)
   if not v then return 1 end
-  local pv = m.owner and m.owner.haPreview
   if v.hide then return pv and 0.25 or 0 end
   if not pv and ((v.when == "fight" and not fight()) or (v.when == "calm" and fight())) then return 0 end
   return tonumber(v.o) or 1
@@ -2976,8 +2995,8 @@ function S.HealAssistDispelButtons(b)
   b.haDispel = b.haDispel or {}
   local l = L()
   -- r57: on another addon's frame (EllesmereUI): beside it like on ours, inside its bar's right edge, or none
-  local foreign = b.haForeign and true or false
-  local mode = foreign and S.HAP.euiCure() or "beside"
+  local foreign = (b.haForeign or (b.haPreview and S.HAE.pvEui)) and true or false   -- r61: the editor's EllesmereUI preview
+  local mode = foreign and S.HAP.euiCure(b.haPreview and S.HAE.pvKey or nil) or "beside"
   if mode ~= "edge" and mode ~= "off" then mode = "beside" end
   local list = (l.dispel ~= "off" and mode ~= "off") and dispelButtons() or {}
   local size, _, n = dispelRoom(b)
@@ -5082,12 +5101,26 @@ E.win = EW
 local PSCALE = 2
 -- the preview: a frame of the same make as the real ones, painted with made-up numbers
 local DATA = { name = "Grumbash", cls = "WARRIOR", hp = 6200, max = 8000, role = "TANK", tank = true, debuff = "Magic", hotEnd = 0 }
+-- r61: the size of EllesmereUI's frames on screen now (the first one HealAssist works on), else ours
+function EW.euiSize(pw, ph)
+  if (E.pvKey or "5") ~= S.HAP.size() then return pw, ph end   -- (only the group you're in is on screen)
+  for _, f in ipairs((S.HAX and S.HAX.list) or {}) do
+    local ok, w, h = pcall(f.GetSize, f)
+    if ok and type(w) == "number" and type(h) == "number" and not isSecret(w) and not isSecret(h) and w > 10 and h > 8 then return w, h end
+  end
+  return pw, ph
+end
+-- the preview's parts again (HealAssist's / EllesmereUI's frames switched)
+function EW.reapply()
+  for r, m in pairs(E.regs) do if m.owner == EW.pv then pcall(E.apply, r) end end
+end
 local function paintPreview()
   local b = EW.pv
   if not b then return end
   local l = L()
   local pw, ph = l.w, l.h
   if E.pvKey and E.pvKey ~= "5" then local r = RAID.cfg(); pw, ph = r.w, r.h end   -- r60: raid frames are their own size
+  if E.pvEui then pw, ph = EW.euiSize(pw, ph) end                                   -- r61: as big as their frames
   b:SetSize(pw, ph)
   local room = select(2, dispelRoom(b))
   b:SetScale(max(1, min(PSCALE, 380 / ((pw or 200) + room * 2 + 10), 300 / (ph or 40))))
@@ -5113,7 +5146,19 @@ local function paintPreview()
   end
   local size, pos = S.HealAssistSoulLook(b)
   fs:SetSize(size, size); fs:ClearAllPoints(); RAID.placeCorner(fs, b, pos); fs:Show()
-  b.tgt:Show()                                        -- the target outline too (its round line)
+  b.tgt:SetShown(not E.pvEui)                         -- the target outline too (its round line)
+  -- r61: on EllesmereUI's frames HealAssist only adds the cure buttons (and the debuff colour in "Edge")
+  local el = b.euiLabel
+  if not el and E.pvEui then
+    el = (b.over or b):CreateFontString(nil, "OVERLAY")
+    local fnt, fsz = b.name:GetFont()
+    el:SetFont(fnt or STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", max(8, min(11, (fsz or 10))), "OUTLINE")
+    el:SetPoint("CENTER", b.hp or b, "CENTER", 0, 0)
+    el:SetTextColor(0.85, 0.85, 0.85, 1)
+    el:SetText("EllesmereUI frame")
+    b.euiLabel = el
+  end
+  if el then el:SetShown(E.pvEui and true or false) end
   -- cure buttons: shown, but the catcher takes the clicks
   pcall(S.HealAssistDispelButtons, b)
   for _, d in ipairs(b.haDispel or {}) do d:EnableMouse(false) end
@@ -5348,15 +5393,19 @@ local function build()
   end
   local all = UI:Button(f, "Reset this size", 130, 24, function()
     local key = E.pvKey or "5"
+    local eui = E.pvEui
     local msg = key == "5" and "Put every part of the party frames back as it came? (Raid sizes without changes of their own use these.)"
       or "Drop this raid size's own changes? It uses the party frames' changes again."
+    if eui then msg = "On EllesmereUI's frames: " .. msg end
     UI:Confirm(msg, function()
       if combat() then S:Print("HealAssist: after this fight."); return end
-      if key == "5" then L().ed = nil elseif type(L().edBy) == "table" then L().edBy[key] = nil end
+      if eui then if type(L().edEui) == "table" then L().edEui[key] = nil end
+      elseif key == "5" then L().ed = nil elseif type(L().edBy) == "table" then L().edBy[key] = nil end
       E.refreshAll(); after(); EW.hintSize()
     end, "Reset")
   end)
   all:SetPoint("BOTTOMLEFT", 14, 14)
+  EW.resetSize = all
   -- r60: which frames are edited (a raid size uses the party's changes until it gets its own)
   local szl = UI:Text(f, "Frames:", "small"); szl:SetPoint("LEFT", all, "RIGHT", 12, 0)
   local szo = {}
@@ -5366,6 +5415,11 @@ local function build()
     EW.hintSize(); paintPreview(); choose(EW.sel)
   end)
   EW.size:SetPoint("LEFT", szl, "RIGHT", 8, 0)
+  -- r61: HealAssist's own frames or EllesmereUI's (shown while HealAssist works on EllesmereUI's frames)
+  EW.kind = UI:Dropdown(f, 150, { { value = "ha", text = "HealAssist frames" }, { value = "eui", text = "EllesmereUI frames" } }, "ha", function(v)
+    EW.setKind(v == "eui")
+  end)
+  EW.kind:SetPoint("LEFT", EW.size, "RIGHT", 10, 0)
   local done = UI:PrimaryButton(f, "Done", 100, 24, function() f:Hide() end)
   done:SetPoint("BOTTOMRIGHT", -14, 14)
   f:Hide()
@@ -5375,7 +5429,7 @@ function EW.relist()
   local side = EW.side
   if not side then return end
   local parts = {}
-  for _, p in ipairs(E.PARTS) do parts[#parts + 1] = p end
+  if not E.pvEui then for _, p in ipairs(E.PARTS) do parts[#parts + 1] = p end end   -- r61: on EllesmereUI's frames only the cure buttons are ours
   for _, info in ipairs(dispelButtons()) do parts[#parts + 1] = E.PARTS[E.curePart(info)] end
   EW.parts = parts
   wipe(EW.list)
@@ -5401,8 +5455,25 @@ function EW.hintSize()
   local key = E.pvKey or "5"
   local name = "the party frames"
   for _, e in ipairs(E.SIZES) do if e[1] == key and key ~= "5" then name = e[2]:lower() .. " frames" end end
-  local tail = (key ~= "5" and not E.own(key)) and " |cffffd100Uses the party frames' changes until you change something here.|r" or ""
+  local eui = E.pvEui
+  local tail = (key ~= "5" and not E.own(key, eui)) and " |cffffd100Uses the party frames' changes until you change something here.|r" or ""
+  if eui then
+    local style = ({ beside = "Beside", edge = "Edge", off = "Off" })[S.HAP.euiCure(key)] or "Beside"
+    local none = #(EW.parts or {}) == 0 and " Your class has no cure buttons." or ""
+    if style == "Off" then none = none .. " |cffffd100The cure buttons are off for this size (Auras tab).|r" end
+    local which = (key == "5") and "party frames" or name
+    EW.hint:SetText("|cffaaaaaaEllesmereUI's " .. which .. " (cure style: " .. style .. ", set in the Auras tab): only HealAssist's cure buttons are yours to move here - EllesmereUI draws the rest." .. none .. tail .. "|r")
+    return
+  end
   EW.hint:SetText("|cffaaaaaaEditing " .. name .. ": click a part (or pick it on the right), drag it, mouse wheel = size." .. tail .. "|r")
+end
+function EW.setKind(eui)
+  E.pvEui = (eui and L().eui) and true or nil
+  if EW.kind then EW.kind:SetValue(E.pvEui and "eui" or "ha"); EW.kind:SetShown(L().eui and true or false) end
+  if not EW.f then return end
+  EW.relist()
+  if EW.sel and not EW.list[EW.sel] then EW.sel = nil end   -- (a part of the other kind isn't there)
+  EW.hintSize(); EW.reapply(); EW.paint(); choose(EW.sel)
 end
 function EW.open()
   if combat() then S:Print("HealAssist: the editor opens out of combat only."); return end
@@ -5410,8 +5481,11 @@ function EW.open()
   EW.on = true
   E.pvKey = S.HAP.size()
   EW.size:SetValue(E.pvKey)
+  E.pvEui = (E.pvEui and L().eui) and true or nil        -- (stays on EllesmereUI's frames while that's on)
+  EW.kind:SetValue(E.pvEui and "eui" or "ha"); EW.kind:SetShown(L().eui and true or false)
   EW.relist(); EW.hintSize()
   EW.f:Show()
+  EW.reapply()
   paintPreview(); choose(EW.sel)
 end
 function EW.close() if EW.f and EW.f:IsShown() then EW.f:Hide() end end

@@ -260,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 60, "revision line registered")
+check(S.rev == 61, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2201,7 +2201,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 60, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 61, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -2462,6 +2462,77 @@ do
   check(cl.edBy["20"].name.x == 3 and cl.edBy["20"].name.junk == nil and cl.edBy["7"] == nil and cl.edBy["10"] == nil, "r60: imported per-size changes cleaned")
   E.pvKey = "5"; EW.close()
   LK.ed, LK.edBy = nil, nil; E.refreshAll()
+  known[2870] = nil; S.HAP.applied()
+end
+-- r61: the editor's switch between HealAssist's frames and EllesmereUI's (their own changes)
+do
+  local E, EW = S.HAE, S.HAE.win
+  local h = S.db.global.healAssist
+  local LK = h.look
+  LK.ed, LK.edBy, LK.edEui = nil, nil, nil
+  known[2870] = true; S.HAP.applied()
+  local oldEui = LK.eui
+  LK.eui = false
+  EW.open()
+  check(not EW.kind.__shown, "r61: no switch while HealAssist isn't on EllesmereUI's frames")
+  EW.setKind(true)
+  check(not E.pvEui, "r61: and it can't be switched on then")
+  LK.eui = true
+  EW.close(); EW.open()
+  check(EW.kind.__shown, "r61: the switch shows with EllesmereUI frames on")
+  EW.choose("name")
+  EW.setKind(true)
+  check(E.pvEui and EW.kind.value == "eui", "r61: switched to EllesmereUI's frames")
+  check(EW.sel == nil, "r61: a part that isn't there isn't still picked")
+  local onlyCures = #EW.parts > 0
+  for _, p in ipairs(EW.parts) do if not p.cure then onlyCures = false end end
+  check(onlyCures and not EW.list.name, "r61: only the cure buttons are listed there")
+  check(EW.hint:GetText():find("EllesmereUI draws the rest", 1, true) and EW.hint:GetText():find("cure style", 1, true), "r61: the hint says what is theirs and the cure style")
+  check(EW.pv.euiLabel and EW.pv.euiLabel.__shown and not EW.pv.tgt.__shown, "r61: the preview shows a stand-in for their frame")
+  local nameA = E.k({ id = "name", owner = EW.pv })
+  check(nameA == 0 and E.k({ id = "name", owner = header.__kids[1] }) ~= 0 and E.k({ id = EW.parts[1].id, owner = EW.pv }) ~= 0, "r61: HealAssist's own parts are hidden on that preview (" .. tostring(nameA) .. ")")
+  -- its own changes
+  local cid = EW.parts[1].id
+  LK.ed = { [cid] = { x = 9 } }
+  E.pvKey = "5"; EW.size.select("5")
+  EW.choose(cid); EW.set("x", 7)
+  check(LK.edEui and LK.edEui["5"][cid].x == 7 and LK.ed[cid].x == 9, "r61: an EllesmereUI change leaves HealAssist's frames alone")
+  local ef = { haForeign = true }
+  check((E.get(cid, ef) or {}).x == 7, "r61: EllesmereUI's frames read their own")
+  check((E.get(cid) or {}).x == 9, "r61: HealAssist's frames keep theirs")
+  local ef2 = { haForeign = true }
+  LK.edEui = nil
+  check(E.get(cid, ef2) == nil, "r61: EllesmereUI's frames start from the presets (nothing taken from ours)")
+  LK.edEui = { ["5"] = { [cid] = { x = 3 } } }
+  E.pvKey = "20"; EW.size.select("20")
+  check((E.get(cid, EW.pv) or {}).x == 3, "r61: a raid size uses the party's EllesmereUI changes")
+  check(EW.hint:GetText():find("until you change", 1, true), "r61: and says so")
+  EW.set("y", 4)
+  check(LK.edEui["20"][cid].x == 3 and LK.edEui["20"][cid].y == 4 and LK.edEui["5"][cid].y == nil, "r61: its first change copies the party's")
+  -- the preview places cure buttons in that size's EllesmereUI style
+  LK.euiCureBy = { ["5"] = "edge", ["20"] = "beside" }
+  E.pvKey = "5"; EW.size.select("5")
+  local d = EW.pv.haDispel and EW.pv.haDispel[1]
+  check(d and d.haEdgeMode, "r61: party preview in the Edge style")
+  E.pvKey = "20"; EW.size.select("20")
+  check(d and not d.haEdgeMode, "r61: raid of 20 preview in the Beside style")
+  -- reset this size: EllesmereUI's only
+  LK.ed = { name = { x = 1 } }
+  E.pvKey = "20"; EW.size.select("20")
+  LK.edBy = { ["20"] = { name = { x = 2 } } }
+  EW.resetSize.click()
+  check(LK.edEui["20"] == nil and LK.edEui["5"] ~= nil and LK.edBy["20"].name.x == 2 and LK.ed.name.x == 1, "r61: \"Reset this size\" on EllesmereUI's frames drops only theirs")
+  -- imports keep only known sizes
+  local cl = S.HAP.cleanLook({ edEui = { ["5"] = { [cid] = { x = 2, junk = {} } }, ["7"] = {}, ["40"] = 3 } })
+  check(cl.edEui["5"][cid].x == 2 and cl.edEui["5"][cid].junk == nil and cl.edEui["7"] == nil and cl.edEui["40"] == nil, "r61: imported EllesmereUI changes cleaned")
+  -- back to HealAssist's frames
+  EW.setKind(false)
+  check(not E.pvEui and EW.list.name and not EW.pv.euiLabel.__shown, "r61: back on HealAssist's frames, all parts listed")
+  nameA = E.k({ id = "name", owner = EW.pv })
+  check(nameA ~= 0, "r61: and its parts show again")
+  E.pvKey = "5"; EW.close()
+  LK.ed, LK.edBy, LK.edEui, LK.euiCureBy = nil, nil, nil, nil
+  LK.eui = oldEui
   known[2870] = nil; S.HAP.applied()
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
