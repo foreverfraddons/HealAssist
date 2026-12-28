@@ -7,7 +7,8 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next",
+  { v = "next" },
+  { v = "1.0.5",
     added = {
       "Every HealAssist window now has Questicus' look: its window, buttons, tick boxes, sliders and dropdowns, and the settings sections down the left with the search box on top. With Questicus installed it takes Questicus' colours, corners and font, and follows them when you change them there. The healing frames keep their own look. Windows move by their title bar, as in Questicus.",
       "Out of range or out of line of sight: HealAssist's frames fade and show OOR or LOS in red in the middle, so you know which it is. Line of sight shows for a few seconds after a heal you click fails with \"not in line of sight\" (the game doesn't tell addons otherwise). Frames tab: \"Red OOR / LOS text in the middle\".",

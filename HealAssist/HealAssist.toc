@@ -2,7 +2,7 @@
 ## Title: |cff4fd1c5Heal|r|cffe0b04aAssist|r
 ## Notes: HealBot-style healing frames for WoW Forever: click casting, rank click areas on the health bar, settings search, cure buttons and debuff colours that work in combat.
 ## Author: Fatedfr
-## Version: 1.0.4
+## Version: 1.0.5
 ## X-License: All Rights Reserved
 ## Group: TheCollective
 ## SavedVariables: HealAssistDB
