@@ -260,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 59, "revision line registered")
+check(S.rev == 60, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2004,7 +2004,7 @@ do
   local plainSize = S.HealAssistDispelRoom()
   LK.ed = { curebtns = { s = 1.5 } }
   local bigSize, bigRoom = S.HealAssistDispelRoom()
-  check(plainSize > 0 and bigSize == math.floor(plainSize * 1.5 + 0.5) and bigRoom == bigSize + 3, "r55: cure button size goes into their own layout (room beside the frame too): " .. plainSize .. " -> " .. bigSize)
+  check(plainSize > 0 and bigSize == plainSize and bigRoom == math.floor(plainSize * 1.5 + 0.5) + 3, "r55/r60: the old all-buttons size still makes room beside the frame for the biggest button: " .. plainSize .. " -> room " .. bigRoom)
   -- a frame part is locked in a fight, text still changes
   local row2 = obj({}); row2:SetPoint("TOPLEFT", owner, "TOPLEFT", 1, 1)
   E.wrap(row2, "debuffs", owner)
@@ -2015,11 +2015,7 @@ do
   E.refresh("debuffs")
   check(row2.pts[1][4] == 21, "r55: after it, moved")
   LK.ed = nil; E.refreshAll()
-  -- the badge's pill fades / hides with the badge
-  local pill = obj({ a = 1, w = 10, h = 10 })
-  E.wrap(pill, "badge", owner, "alpha")
-  E.set("badge", "hide", true)
-  check(pill.a == 0 and pill.w == 10, "r55: the badge's pill hides with it")
+  check(E.PARTS.badge == nil, "r60: no rank badge part (that badge went in r42)")
   LK.ed = nil; E.refreshAll()
   -- art part: vertex colour
   local ic = obj({ w = 12, h = 12 })
@@ -2205,7 +2201,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 59, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 60, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -2393,6 +2389,80 @@ do
   check(not d.__shown, "r57: EllesmereUI mode off: our cure buttons go")
   check(not ef.haWatch.__shown, "r59: EllesmereUI mode off: our debuff colour goes")
   _G.ClickCastFrames = nil
+end
+-- r60: editor per group size, each cure button its own part, no rank badge
+do
+  local E, EW = S.HAE, S.HAE.win
+  local h = S.db.global.healAssist
+  local LK = h.look
+  LK.ed, LK.edBy = nil, nil
+  known[2870] = true                                  -- (two cures known: Cure Poison + Cure Disease)
+  S.HAP.applied()
+  EW.open()
+  local cures = {}
+  for _, p in ipairs(EW.parts) do if p.cure then cures[#cures + 1] = p.id end end
+  check(#cures >= 2 and not EW.list.curebtns and not EW.list.badge, "r60: one part per cure button in the editor (" .. table.concat(cures, ", ") .. "), no grouped one, no rank badge")
+  check(not EW.pv.badge.__shown, "r60: the preview shows no rank badge")
+  -- each cure button moves on its own
+  local kb = header.__kids[1]
+  kb.__attr.unit = kb.__attr.unit or "party1"
+  local pts = {}
+  for i, d in ipairs(kb.haDispel or {}) do
+    local real = d.SetPoint
+    d.SetPoint = function(self, a, rel, rp, x, y) pts[i] = { a, rel, rp, x, y }; return real(self, a, rel, rp, x, y) end
+  end
+  E.pvKey = "5"; EW.size:SetValue("5")
+  EW.choose(cures[1]); EW.set("x", 12)
+  S.HealAssistDispelButtons(kb)
+  local p1, p2 = pts[1], pts[2]
+  local base1 = (LK.dispel == "left") and -2 or 2
+  check(p1 and p2 and p1[4] == base1 + 12 and p2[4] == base1, "r60: the first cure button moved, the second stayed (" .. tostring(p1 and p1[4]) .. " / " .. tostring(p2 and p2[4]) .. ")")
+  check(LK.ed[cures[1]].x == 12 and LK.ed[cures[2]] == nil, "r60: saved for that button only")
+  -- the old all-buttons settings are each button's starting point
+  LK.ed = { curebtns = { s = 1.5, o = 0.5 } }
+  EW.choose(cures[2]); EW.set("x", 5)
+  check(LK.ed[cures[2]].s == 1.5 and LK.ed[cures[2]].o == 0.5 and LK.ed[cures[2]].x == 5, "r60: a button's first change keeps what all buttons had")
+  check((E.get(cures[1]) or {}).s == 1.5, "r60: buttons without their own still use the old settings")
+  -- per group size
+  LK.ed = { name = { x = 4 } }; LK.edBy = nil
+  E.pvKey = "20"; EW.size.select("20")
+  check(EW.hint:GetText():find("until you change something here", 1, true), "r60: a raid size without its own changes says it uses the party's")
+  check((E.get("name", EW.pv) or {}).x == 4, "r60: raid of 20 starts from the party's changes")
+  EW.choose("name"); EW.set("x", 30)
+  check(LK.edBy["20"].name.x == 30 and LK.ed.name.x == 4, "r60: a change for raids of 20 leaves the party's alone")
+  check(not EW.hint:GetText():find("until you change", 1, true), "r60: then it has its own")
+  check((E.get("name") or {}).x == 4, "r60: real frames in a party keep the party's")
+  IsInRaid = function() return true end; GetNumGroupMembers = function() return 15 end; fire("GROUP_ROSTER_UPDATE")
+  check((E.get("name") or {}).x == 30, "r60: real frames in a raid of 15 use the 20 changes")
+  local oldIC = InCombatLockdown; InCombatLockdown = function() return true end
+  GetNumGroupMembers = function() return 8 end; fire("GROUP_ROSTER_UPDATE")
+  check((E.get("name") or {}).x == 30, "r60: in a fight the size's changes stay until it ends")
+  InCombatLockdown = oldIC; fire("PLAYER_REGEN_ENABLED"); fire("GROUP_ROSTER_UPDATE")
+  check((E.get("name") or {}).x == 4, "r60: a raid of 8 (no changes of its own for 10) uses the party's")
+  -- reset one cure button: back to the preset, not the old all-buttons settings
+  LK.ed.curebtns = { s = 2 }
+  local c1 = S.HAE.curePart({ name = "Cure Poison" })
+  E.set(c1, "s", 1.2)
+  E.pvKey = "5"; EW.size.select("5"); EW.choose(c1); EW.side.reset.click()
+  check(type(LK.ed[c1]) == "table" and LK.ed[c1].s == nil and (E.get(c1) or {}).s == nil, "r60: resetting a cure button goes back to the preset")
+  LK.ed.curebtns, LK.ed[c1] = nil, nil
+  E.pvKey = "20"; EW.size.select("20")
+  IsInRaid = function() return false end; GetNumGroupMembers = function() return 0 end; fire("GROUP_ROSTER_UPDATE")
+  -- the preview takes the raid frames' size
+  local r = S.HealAssistRaid and S.HealAssistRaid.cfg and S.HealAssistRaid.cfg()
+  if r then check(EW.pv.__w == r.w and EW.pv.__h == r.h, "r60: raid preview at the raid frame size (" .. tostring(EW.pv.__w) .. "x" .. tostring(EW.pv.__h) .. ")") end
+  EW.size.select("5")
+  check(EW.pv.__w == LK.w and EW.pv.__h == LK.h, "r60: party preview at the party frame size")
+  -- reset a raid size: back to the party's
+  E.pvKey = "20"
+  LK.edBy["20"] = nil
+  check((E.get("name", EW.pv) or {}).x == 4, "r60: a raid size reset uses the party's again")
+  -- imported per-size changes are cleaned
+  local cl = S.HAP.cleanLook({ edBy = { ["20"] = { name = { x = 3, junk = {} } }, ["7"] = {}, ["10"] = 5 } })
+  check(cl.edBy["20"].name.x == 3 and cl.edBy["20"].name.junk == nil and cl.edBy["7"] == nil and cl.edBy["10"] == nil, "r60: imported per-size changes cleaned")
+  E.pvKey = "5"; EW.close()
+  LK.ed, LK.edBy = nil, nil; E.refreshAll()
+  known[2870] = nil; S.HAP.applied()
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

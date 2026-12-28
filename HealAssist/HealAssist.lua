@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 59
+local REV = 60
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -713,6 +713,7 @@ local function cleanRaid(v)
   return out
 end
 local LOOKTABLE = { ed = cleanEd, layouts = cleanLayouts, raid = cleanRaid,
+  edBy = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "10", "20", "40" }) do if type(v[k]) == "table" then o[k] = cleanEd(v[k]) end end end return o end,
   euiCureBy = function(v) local o = {}; if type(v) == "table" then for _, k in ipairs({ "5", "10", "20", "40" }) do if v[k] == "beside" or v[k] == "edge" or v[k] == "off" then o[k] = v[k] end end end return o end,
   groupNick = function(v) local o = {}; if type(v) == "table" then for k, x in pairs(v) do if type(k) == "number" and type(x) == "string" then o[k] = x:gsub("|", ""):sub(1, 24) end end end return o end }
 local function cleanLook(src)
@@ -859,6 +860,8 @@ local function sizeChanged()
   if k == lastSize or inFight() then return end
   lastSize = k
   if S.HAX and S.HAX.installed and S.HAX.refresh then pcall(S.HAX.refresh) end
+  if S.HAE and S.HAE.sizeChanged then pcall(S.HAE.sizeChanged) end      -- r60: each group size has its own editor changes
+  if S.HAERefreshCure then pcall(S.HAERefreshCure) end
 end
 S:On("GROUP_ROSTER_UPDATE", function() pcall(sizeChanged) end)
 S:On("PLAYER_REGEN_ENABLED", function() pcall(sizeChanged) end)
@@ -1357,40 +1360,78 @@ E.PARTS = {
   { id = "status", label = "Dead / offline", kind = "text" },
   { id = "range", label = "OOR / LOS", kind = "text" },
   { id = "cure", label = "Debuff type text", kind = "text", noColour = true },     -- (its text carries the type's colour)
-  { id = "badge", label = "Rank badge", kind = "text", noColour = true },
   { id = "role", label = "Role icon", kind = "art" },
   { id = "timers", label = "Timers", kind = "frame" },
   { id = "debuffs", label = "Debuff icons", kind = "frame" },
   { id = "soul", label = "Weakened Soul", kind = "frame" },
-  { id = "curebtns", label = "Cure buttons", kind = "button" },
 }
 for _, p in ipairs(E.PARTS) do E.PARTS[p.id] = p end
-function E.eds() local l = L(); if type(l.ed) ~= "table" then l.ed = {} end return l.ed end
-function E.get(id) local t = L().ed; local v = type(t) == "table" and t[id]; return type(v) == "table" and v or nil end
+-- the old all-cure-buttons part: not listed any more, still read as the starting point of each cure button
+E.PARTS.curebtns = { id = "curebtns", label = "Cure buttons", kind = "button", cure = true }
+-- r60: each cure button is a part of its own ("cure:<spell name>", user: "all the cure buttons should be
+-- separate not grouped in the editor"); "curebtns" still counts for any cure without its own settings
+function E.curePart(info)
+  local id = "cure:" .. info.name
+  if not E.PARTS[id] then E.PARTS[id] = { id = id, label = info.name, kind = "button", cure = true } end
+  return id
+end
+local function isCure(id) return type(id) == "string" and (id == "curebtns" or id:sub(1, 5) == "cure:") end
+E.isCure = isCure
+-- r60: the edits for each group size (user: "a drop down to select group/raid frames 10/20/40, since they are
+-- all different sizes"). Party's are look.ed (as before); a raid size uses Party's until it gets its own
+-- (look.edBy[size], made by its first change as a copy of Party's).
+E.SIZES = { { "5", "Party" }, { "10", "Raid of 10" }, { "20", "Raid of 20" }, { "40", "Raid of 40" } }
+-- real frames: the size taken on out of a fight (a raid that grows past 10 / 20 in a fight changes after it)
+function E.keyFor(b)
+  if b and b.haPreview then return E.pvKey or "5" end
+  if not E.liveKey then E.liveKey = S.HAP.size() end
+  return E.liveKey
+end
+function E.setFor(key, create)
+  local l = L()
+  if type(l.ed) ~= "table" then l.ed = {} end
+  if key == "5" or key == nil then return l.ed end
+  local by = l.edBy
+  if type(by) == "table" and type(by[key]) == "table" then return by[key] end
+  if not create then return l.ed end
+  if type(by) ~= "table" then by = {}; l.edBy = by end
+  by[key] = S.HAP.copy(l.ed)
+  return by[key]
+end
+function E.own(key) local by = L().edBy; return key == "5" or (type(by) == "table" and type(by[key]) == "table") end
+-- the set the editor changes (the size picked in it)
+function E.eds() return E.setFor(E.pvKey or "5", true) end
+function E.get(id, b)
+  local t = E.setFor(E.keyFor(b))
+  local v = t[id]
+  if type(v) ~= "table" and id ~= "curebtns" and isCure(id) then v = t.curebtns end
+  return type(v) == "table" and v or nil
+end
 -- pvOnly: only the editor's preview now (while dragging); the real frames follow on mouse-up
 function E.set(id, k, v, pvOnly)
   local t = E.eds()
+  if type(t[id]) ~= "table" and id ~= "curebtns" and isCure(id) and type(t.curebtns) == "table" then t[id] = S.HAP.copy(t.curebtns) end   -- (keeps what all buttons had)
   t[id] = type(t[id]) == "table" and t[id] or {}
   t[id][k] = v
-  if next(t[id]) == nil then t[id] = nil end
+  if next(t[id]) == nil and not (id ~= "curebtns" and isCure(id)) then t[id] = nil end   -- (a cure button keeps its own, even empty)
   E.refresh(id, pvOnly)
 end
 local function fight() return (S.HAG and S.HAG.fighting) or combat() end
 local function plain(v) return type(v) == "number" and not isSecret(v) end
 -- how strong a part shows: hidden 0, "only in fights" outside one 0 (the editor's preview shows everything)
 function E.k(m)
-  local v = E.get(m.id)
+  local v = E.get(m.id, m.owner)
   if not v then return 1 end
   local pv = m.owner and m.owner.haPreview
   if v.hide then return pv and 0.25 or 0 end
   if not pv and ((v.when == "fight" and not fight()) or (v.when == "calm" and fight())) then return 0 end
   return tonumber(v.o) or 1
 end
-function E.hidden(id) local v = E.get(id); return v and v.hide and true or false end
+function E.hidden(id, b) local v = E.get(id, b); return v and v.hide and true or false end
 function E.apply(r)
   local m = E.regs[r]
   if not m then return end
-  local v = E.get(m.id) or {}
+  local v = E.get(m.id, m.owner) or {}
   local s = tonumber(v.s) or 1
   local cls = m.cls
   -- in a fight nothing but text and pictures moves (frames hanging off the secure buttons are locked then)
@@ -1424,16 +1465,33 @@ end
 function E.refresh(id, pvOnly)
   local pv = E.win and E.win.pv
   for r, m in pairs(E.regs) do if m.id == id and (not pvOnly or m.owner == pv) then pcall(E.apply, r) end end
-  if id == "curebtns" then
+  if isCure(id) then
     if pvOnly then if pv then pcall(S.HealAssistDispelButtons, pv) end
     elseif S.HAERefreshCure then pcall(S.HAERefreshCure) end
   end
 end
-function E.refreshAll() for _, p in ipairs(E.PARTS) do E.refresh(p.id) end end
+function E.refreshAll()
+  local seen = {}
+  for _, m in pairs(E.regs) do if not seen[m.id] then seen[m.id] = true; E.refresh(m.id) end end
+  for _, p in ipairs(E.PARTS) do if not seen[p.id] then E.refresh(p.id) end end
+  if not seen.curebtns then E.refresh("curebtns") end
+end
+-- the group size changed: the real frames take that size's edits (out of a fight)
+function E.sizeChanged() if not combat() then E.liveKey = S.HAP.size(); E.refreshAll() end end
+-- a region taken on as one part now belongs to another (a cure button that got another spell)
+function E.reid(r, id)
+  local m = E.regs[r]
+  if not m or m.id == id then return end
+  if E.byId[m.id] then E.byId[m.id][r] = nil end
+  m.id = id
+  E.byId[id] = E.byId[id] or setmetatable({}, { __mode = "k" })
+  E.byId[id][r] = true
+  pcall(E.apply, r)
+end
 -- a fight started / ended: only the strength changes (allowed in combat)
 function E.fightChanged()
   for r, m in pairs(E.regs) do
-    local v = E.get(m.id)
+    local v = E.get(m.id, m.owner)
     if v and v.when then
       local k = E.k(m)
       if m.bool then pcall(m.cls.SetAlphaFromBoolean, r, m.bool[1], (m.bool[2] or 1) * k, (m.bool[3] or 0) * k)
@@ -1467,10 +1525,10 @@ function E.wrap(r, id, owner, kind)
     if f and plain(sz) then m.font = { f, sz, fl } end
     local cr, cg, cb, ca = r:GetTextColor()
     if plain(cr) and plain(cg) and plain(cb) then m.col = { cr, cg, cb, plain(ca) and ca or 1 } end
-    r.SetFont = function(o, f2, size, flags) m.font = { f2, size, flags }; local s = tonumber((E.get(id) or {}).s) or 1; return cls.SetFont(o, f2, max(4, (size or 10) * s), flags) end
+    r.SetFont = function(o, f2, size, flags) m.font = { f2, size, flags }; local s = tonumber((E.get(m.id, owner) or {}).s) or 1; return cls.SetFont(o, f2, max(4, (size or 10) * s), flags) end
     r.SetTextColor = function(o, R, G, B, A)
       if not (isSecret(R) or isSecret(G) or isSecret(B) or isSecret(A)) then m.col = { R, G, B, A or 1 } end
-      local c = (E.get(id) or {}).col
+      local c = (E.get(m.id, owner) or {}).col
       if type(c) == "table" then return cls.SetTextColor(o, c[1] or 1, c[2] or 1, c[3] or 1, (not isSecret(A) and A) or 1) end
       return cls.SetTextColor(o, R, G, B, A)
     end
@@ -1478,14 +1536,14 @@ function E.wrap(r, id, owner, kind)
     local w, h = r:GetSize()
     if plain(w) and plain(h) and kind ~= "frame" then m.size = { w, h } end
     if kind ~= "frame" then
-      r.SetSize = function(o, w2, h2) if plain(w2) and plain(h2) then m.size = { w2, h2 } end local s = tonumber((E.get(id) or {}).s) or 1
+      r.SetSize = function(o, w2, h2) if plain(w2) and plain(h2) then m.size = { w2, h2 } end local s = tonumber((E.get(m.id, owner) or {}).s) or 1
         if plain(w2) and plain(h2) then return cls.SetSize(o, w2 * s, h2 * s) end return cls.SetSize(o, w2, h2) end
     end
     if kind == "art" then
       m.vcol = { 1, 1, 1, 1 }
       r.SetVertexColor = function(o, R, G, B, A)
         if not (isSecret(R) or isSecret(G) or isSecret(B) or isSecret(A)) then m.vcol = { R, G, B, A or 1 } end
-        local c = (E.get(id) or {}).col
+        local c = (E.get(m.id, owner) or {}).col
         if type(c) == "table" then return cls.SetVertexColor(o, c[1] or 1, c[2] or 1, c[3] or 1, (not isSecret(A) and A) or 1) end
         return cls.SetVertexColor(o, R, G, B, A)
       end
@@ -1506,7 +1564,7 @@ function E.wrap(r, id, owner, kind)
     for _, q in ipairs(m.at) do if q[1] == a then e = q end end
     if not e then e = {}; m.at[#m.at + 1] = e end
     e[1], e[2], e[3], e[4], e[5] = a, b, c, x, y
-    local v = E.get(id) or {}
+    local v = E.get(m.id, owner) or {}
     local s = tonumber(v.s) or 1
     local ax, ay = x + (tonumber(v.x) or 0), y + (tonumber(v.y) or 0)
     if m.kind == "frame" then ax, ay = ax / s, ay / s end
@@ -1715,7 +1773,7 @@ local function styleKid(b)
   -- r55: the editor's parts and the round corners
   local E = S.HAE
   E.wrap(b.name, "name", b); E.wrap(b.hpText, "health", b); E.wrap(b.status, "status", b)
-  E.wrap(b.dispelText, "cure", b); E.wrap(b.badge, "badge", b); E.wrap(b.badgeBg, "badge", b, "alpha")
+  E.wrap(b.dispelText, "cure", b)                   -- (r60: no rank badge part: that badge went in r42)
   S.HARD.frame(b)
 end
 
@@ -1864,6 +1922,7 @@ end
 -- raid look as laid out right now (the layout waits for the end of a fight, so the rest waits with it)
 RAID.applied = false
 function RAID.frame(b)
+  if b and b.haPreview then local k = S.HAE and S.HAE.pvKey; return (k and k ~= "5") and true or false end   -- r60: the editor's size
   return RAID.applied and b and not b.haMag and not b.haForeign and b ~= S.HealAssistSelfBtn and true or false
 end
 function RAID.dims(forTest)
@@ -2880,7 +2939,7 @@ local function makeDispelButton(b, i)
   d.edge = d:CreateTexture(nil, "BACKGROUND"); d.edge:SetAllPoints(); d.edge:SetColorTexture(0, 0, 0, 0.9)
   d.icon = d:CreateTexture(nil, "ARTWORK"); d.icon:SetPoint("TOPLEFT", 1, -1); d.icon:SetPoint("BOTTOMRIGHT", -1, 1); d.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   local hl = d:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(d.icon); hl:SetColorTexture(1, 1, 1, 0.25)
-  S.HAE.wrap(d, "curebtns", b)                              -- r55: the editor's part + round corners
+  S.HAE.wrap(d, "curebtns", b)                              -- r55: the editor's part + round corners (r60: re-named to its own cure part when laid out)
   S.HARD.icon(d.icon, d.edge, d); S.HARD.clip(hl, d)
   d:HookScript("OnEnter", dispelTooltip)
   d:HookScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2896,15 +2955,20 @@ end
 -- buttons: layout and spells (out of combat; test frames any time)
 -- size of the cure buttons and the room they take beside a frame (0 when off)
 -- buttons sit OUTSIDE the frame, stacked top to bottom, together as tall as the frame at most
-local function dispelRoom()
+-- r60: returns the preset size (each button then takes its own editor size), the room the biggest one needs
+local function dispelRoom(b)
   local l = L()
-  local n = (l.dispel ~= "off") and #dispelButtons() or 0
+  local list = (l.dispel ~= "off") and dispelButtons() or {}
+  local n = #list
   if n == 0 then return 0, 0, 0 end
   local h = l.h or 40
   local size = max(8, min(l.dispelSize or 16, floor((h - 2 * (n - 1)) / n)))
-  local ed = S.HAE.get("curebtns")                          -- r55: the editor's size for the cure buttons
-  if ed and tonumber(ed.s) then size = max(6, floor(size * tonumber(ed.s) + 0.5)) end
-  return size, size + 3, n
+  local big = size
+  for _, info in ipairs(list) do
+    local ed = S.HAE.get(S.HAE.curePart(info), b)
+    if ed and tonumber(ed.s) then big = max(big, max(6, floor(size * tonumber(ed.s) + 0.5))) end
+  end
+  return size, big + 3, n
 end
 S.HealAssistDispelRoom = dispelRoom
 function S.HealAssistDispelButtons(b)
@@ -2916,18 +2980,21 @@ function S.HealAssistDispelButtons(b)
   local mode = foreign and S.HAP.euiCure() or "beside"
   if mode ~= "edge" and mode ~= "off" then mode = "beside" end
   local list = (l.dispel ~= "off" and mode ~= "off") and dispelButtons() or {}
-  local size, _, n = dispelRoom()
+  local size, _, n = dispelRoom(b)
   if foreign and n > 0 then                                  -- sized to their frame
     local fh = b:GetHeight()
     fh = (type(fh) == "number" and not isSecret(fh) and fh > 0) and fh or (l.h or 40)
     size = max(8, min(l.dispelSize or 16, floor((fh - 2 * (n - 1)) / n)))
-    local ed = S.HAE.get("curebtns")
-    if ed and tonumber(ed.s) then size = max(6, floor(size * tonumber(ed.s) + 0.5)) end
   end
   local total = n * size + (n - 1) * 2
   local hp = b.haHp or b.hp or b
   for i, info in ipairs(list) do
     local d = b.haDispel[i] or makeDispelButton(b, i)
+    local cid = S.HAE.curePart(info)                       -- r60: each cure button its own part
+    S.HAE.reid(d, cid)
+    local ed = S.HAE.get(cid, b) or {}
+    local sc = tonumber(ed.s) or 1
+    local ox, oy = tonumber(ed.x) or 0, tonumber(ed.y) or 0
     d:ClearAllPoints()
     if mode == "edge" then
       -- r59 (user: "both the normal icons in this corner and light up the whole frame like it normally does
@@ -2936,17 +3003,15 @@ function S.HealAssistDispelButtons(b)
       local hh = hp:GetHeight()
       hh = (type(hh) == "number" and not isSecret(hh) and hh > 0) and hh or 30
       local cs = max(8, min(l.dispelSize or 16, floor(hh * 0.6)))
-      local ed = S.HAE.get("curebtns")
-      if ed and tonumber(ed.s) then cs = max(6, floor(cs * tonumber(ed.s) + 0.5)) end
-      d:SetSize(cs, cs)
-      d:SetPoint("BOTTOMRIGHT", hp, "BOTTOMRIGHT", -2 - (i - 1) * (cs + 2), 2)
+      local own = max(6, floor(cs * sc + 0.5))
+      d:SetSize(own, own)
+      d:SetPoint("BOTTOMRIGHT", hp, "BOTTOMRIGHT", -2 - (i - 1) * (cs + 2) + ox, 2 + oy)
       d:SetFrameLevel(max((hp.GetFrameLevel and hp:GetFrameLevel() or 0) + 12, b:GetFrameLevel() + 14))   -- above the rank areas
       d.icon:Show(); d.edge:SetAlpha(1)
     else
-      d:SetSize(size, size)
-      local y = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height
-      local ed = S.HAE.get("curebtns") or {}               -- r55: the editor's offset
-      local ox, oy = tonumber(ed.x) or 0, tonumber(ed.y) or 0
+      local own = max(6, floor(size * sc + 0.5))
+      d:SetSize(own, own)
+      local y = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height (the preset spot)
       if l.dispel == "left" then d:SetPoint("TOPRIGHT", b, "LEFT", -2 + ox, y + oy)
       else d:SetPoint("TOPLEFT", b, "RIGHT", 2 + ox, y + oy) end
       d:SetFrameLevel(b:GetFrameLevel() + 14)
@@ -2966,7 +3031,7 @@ function S.HealAssistDispelButtons(b)
       setAttr(d, "type1", "spell"); setAttr(d, "spell1", info.name)
       setAttr(d, "type2", "spell"); setAttr(d, "spell2", info.name)
     end
-    d:SetShown(b.haPreview or not S.HAE.hidden("curebtns"))   -- r55: "Hide it" in the editor (hidden ones take no clicks)
+    d:SetShown(b.haPreview or not S.HAE.hidden(cid, b))   -- r55: "Hide it" in the editor (hidden ones take no clicks)
   end
   for i = #list + 1, #b.haDispel do b.haDispel[i]:Hide() end
 end
@@ -5021,18 +5086,20 @@ local function paintPreview()
   local b = EW.pv
   if not b then return end
   local l = L()
-  b:SetSize(l.w, l.h)
-  local room = select(2, dispelRoom())
-  b:SetScale(max(1, min(PSCALE, 380 / ((l.w or 200) + room * 2 + 10), 300 / (l.h or 40))))
+  local pw, ph = l.w, l.h
+  if E.pvKey and E.pvKey ~= "5" then local r = RAID.cfg(); pw, ph = r.w, r.h end   -- r60: raid frames are their own size
+  b:SetSize(pw, ph)
+  local room = select(2, dispelRoom(b))
+  b:SetScale(max(1, min(PSCALE, 380 / ((pw or 200) + room * 2 + 10), 300 / (ph or 40))))
   test.data[99] = test.data[99] or DATA
   DATA.hotEnd = GetTime() + 30; DATA.debuff = "Magic"
   pcall(paintTest, b, 99)
   b:SetAlpha(1)
-  -- everything at once, so every part can be picked: status, the red word, the debuff type, the rank badge
+  -- everything at once, so every part can be picked: status, the red word, the debuff type
   b.status:SetText("Offline")
   local oor = S.HALOS.texts(b); oor:Show(); oor:SetAlpha(1)
   b.dispelText:SetText("|cff3399ffMagic|r"); b.dispelText:Show(); b.dispelText:SetAlpha(1)
-  b.badge:SetText("|cffffd100R7|r"); b.badge:Show(); b.badgeBg:Show()
+  b.badge:Hide(); b.badgeBg:Hide()                   -- (r60: the rank badge went in r42)
   -- a Weakened Soul placeholder where the real one goes
   local fs = b.fakeSoul
   if not fs then
@@ -5072,7 +5139,7 @@ end
 local function pick()
   local cx, cy = GetCursorPosition()
   local best, area
-  for _, p in ipairs(E.PARTS) do
+  for _, p in ipairs(EW.parts or E.PARTS) do
     for _, r in ipairs(regionsOf(p.id)) do
       local l1, r1, t1, b1 = rectOf(r)
       if l1 and cx >= l1 - 2 and cx <= r1 + 2 and cy <= t1 + 2 and cy >= b1 - 2 then
@@ -5108,7 +5175,7 @@ local function choose(id)
 end
 EW.choose = choose
 local function after() paintPreview(); choose(EW.sel); if S.RefreshHealAssist then pcall(S.RefreshHealAssist, S) end end
-function EW.set(k, v) if not EW.sel then return end E.set(EW.sel, k, v); after() end
+function EW.set(k, v) if not EW.sel then return end E.set(EW.sel, k, v); after(); EW.hintSize() end
 -- sliders and the mouse wheel: the preview at once, the real frames once it stops moving (or on closing)
 EW.wait = {}
 function EW.commit()
@@ -5121,7 +5188,7 @@ function EW.soon(k, v)
   local id = EW.sel
   if not id then return end
   E.set(id, k, v, true); EW.wait[id] = true
-  paintPreview(); choose(id)
+  paintPreview(); choose(id); EW.hintSize()
   EW.tok = (EW.tok or 0) + 1
   local tok = EW.tok
   if C_Timer and C_Timer.After then C_Timer.After(0.3, function() if tok == EW.tok then EW.commit() end end) else EW.commit() end
@@ -5166,7 +5233,7 @@ local function build()
     local id = pick()
     choose(id)
     if id then
-      local v = E.get(id) or {}
+      local v = E.get(id, EW.pv) or {}
       local cx, cy = GetCursorPosition()
       EW.drag = { id = id, cx = cx, cy = cy, x = tonumber(v.x) or 0, y = tonumber(v.y) or 0 }
     end
@@ -5182,7 +5249,7 @@ local function build()
     local cx, cy = GetCursorPosition()
     local s = pv:GetEffectiveScale()
     local nx, ny = floor(d.x + (cx - d.cx) / s + 0.5), floor(d.y + (cy - d.cy) / s + 0.5)
-    local v = E.get(d.id) or {}
+    local v = E.get(d.id, EW.pv) or {}
     if (tonumber(v.x) or 0) ~= nx or (tonumber(v.y) or 0) ~= ny then
       d.moved = true
       E.set(d.id, "x", nx ~= 0 and nx or nil, true); E.set(d.id, "y", ny ~= 0 and ny or nil, true)
@@ -5191,7 +5258,7 @@ local function build()
   end)
   catch:SetScript("OnMouseWheel", function(_, delta)
     if not EW.sel then return end
-    local v = E.get(EW.sel) or {}
+    local v = E.get(EW.sel, EW.pv) or {}
     local s = max(0.5, min(2.5, (tonumber(v.s) or 1) + delta * 0.05))
     s = floor(s * 100 + 0.5) / 100
     EW.soon("s", s ~= 1 and s or nil)
@@ -5201,23 +5268,22 @@ local function build()
   if box.SetBackdrop then box:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 }); box:SetBackdropBorderColor(1, 0.82, 0, 1) end
   box:EnableMouse(false); box:Hide()
   EW.box = box
-  local hint = UI:Text(f, "|cffaaaaaaClick a part (or pick it on the right), drag it, mouse wheel = size. It changes on every frame at once.|r", "small")
+  local hint = UI:Text(f, "", "small")
   hint:SetPoint("TOPLEFT", stage, "BOTTOMLEFT", 0, -6); hint:SetWidth(430); hint:SetJustifyH("LEFT")
+  EW.hint = hint
   -- the side: the parts, then the chosen part's settings
   local side = CreateFrame("Frame", nil, f)
   side:SetPoint("TOPLEFT", stage, "TOPRIGHT", 12, 0); side:SetPoint("BOTTOMRIGHT", -14, 50)
   EW.side = side
-  EW.list = {}
-  for i, p in ipairs(E.PARTS) do
-    local col, row = (i - 1) % 2, floor((i - 1) / 2)
-    local b = UI:Button(side, p.label, 112, 20, function() choose(p.id) end)
-    b:SetPoint("TOPLEFT", col * 116, -row * 23)
-    EW.list[p.id] = b
-  end
-  local y = -floor((#E.PARTS + 1) / 2) * 23 - 8
-  side.title = UI:Text(side, "", "normal"); side.title:SetPoint("TOPLEFT", 0, y); y = y - 22
+  EW.list, EW.btns = {}, {}
+  -- the controls of the chosen part sit under the list (moved when the list changes: r60 one button per cure)
+  local ctl = CreateFrame("Frame", nil, side)
+  ctl:SetPoint("TOPLEFT", 0, 0); ctl:SetPoint("RIGHT", side, "RIGHT", 0, 0); ctl:SetHeight(300)
+  side.ctl = ctl
+  local y = 0
+  side.title = UI:Text(ctl, "", "normal"); side.title:SetPoint("TOPLEFT", 0, y); y = y - 22
   local function sld(label, k, lo, hi, step, def, fmt)
-    local s = UI:Slider(side, 226, label, lo, hi, step, def, function(v)
+    local s = UI:Slider(ctl, 226, label, lo, hi, step, def, function(v)
       if EW.lock then return end
       v = floor(v / step + 0.5) * step                    -- (no 1.0000000002 saved)
       if step < 1 then v = floor(v * 100 + 0.5) / 100 end
@@ -5231,16 +5297,16 @@ local function build()
   side.y = sld("Up / down", "y", -60, 60, 1, 0)
   side.s = sld("Size", "s", 0.5, 2.5, 0.05, 1, function(v) return floor(v * 100 + 0.5) .. "%" end)
   side.o = sld("Strength", "o", 0, 1, 0.05, 1, function(v) return floor(v * 100 + 0.5) .. "%" end)
-  side.hide = UI:Check(side, "Hide it", false, function(v) if not EW.lock then EW.set("hide", v or nil) end end)
+  side.hide = UI:Check(ctl, "Hide it", false, function(v) if not EW.lock then EW.set("hide", v or nil) end end)
   side.hide:SetPoint("TOPLEFT", 0, y); y = y - 26
-  local wl = UI:Text(side, "Shows:", "small"); wl:SetPoint("TOPLEFT", 0, y - 5)
+  local wl = UI:Text(ctl, "Shows:", "small"); wl:SetPoint("TOPLEFT", 0, y - 5)
   side.wl = wl
-  side.when = UI:Dropdown(side, 160, { { value = "always", text = "Always" }, { value = "fight", text = "Only in a fight" }, { value = "calm", text = "Only out of a fight" } }, "always",
+  side.when = UI:Dropdown(ctl, 160, { { value = "always", text = "Always" }, { value = "fight", text = "Only in a fight" }, { value = "calm", text = "Only out of a fight" } }, "always",
     function(v) if not EW.lock then EW.set("when", v ~= "always" and v or nil) end end)
   side.when:SetPoint("TOPLEFT", 64, y); y = y - 30
-  side.col = UI:Button(side, "Colour...", 110, 20, function()
+  side.col = UI:Button(ctl, "Colour...", 110, 20, function()
     if not EW.sel then return end
-    local v = E.get(EW.sel) or {}
+    local v = E.get(EW.sel, EW.pv) or {}
     local was = type(v.col) == "table" and { v.col[1], v.col[2], v.col[3] } or nil    -- (nil: the part's own colour)
     local c = was or { 1, 1, 1 }
     local id = EW.sel
@@ -5254,17 +5320,19 @@ local function build()
     end
   end)
   side.col:SetPoint("TOPLEFT", 0, y)
-  side.nocol = UI:Button(side, "Own colour", 110, 20, function() EW.set("col", nil) end)
+  side.nocol = UI:Button(ctl, "Own colour", 110, 20, function() EW.set("col", nil) end)
   side.nocol:SetPoint("TOPLEFT", 116, y); y = y - 26
-  side.reset = UI:Button(side, "Reset this part", 226, 20, function()
+  side.reset = UI:Button(ctl, "Reset this part", 226, 20, function()
     if not EW.sel then return end
-    local t = E.eds(); t[EW.sel] = nil; E.refresh(EW.sel); after()
+    local t = E.eds()
+    t[EW.sel] = (EW.sel ~= "curebtns" and E.isCure(EW.sel)) and {} or nil   -- (a cure button back to the preset, not the old all-buttons settings)
+    E.refresh(EW.sel); after()
   end)
   side.reset:SetPoint("TOPLEFT", 0, y)
   function side:Refresh()
     local id = EW.sel
     local p = id and E.PARTS[id]
-    local v = (id and E.get(id)) or {}
+    local v = (id and E.get(id, EW.pv)) or {}
     self.title:SetText(p and ("|cffffd100" .. p.label .. "|r") or "|cffaaaaaaPick a part|r")
     EW.lock = true
     self.x:SetValue(tonumber(v.x) or 0); self.y:SetValue(tonumber(v.y) or 0)
@@ -5278,21 +5346,71 @@ local function build()
     self.when:SetShown(whenOk and true or false); self.wl:SetShown(whenOk and true or false)
     self.col:SetShown(colours and true or false); self.nocol:SetShown(colours and true or false)
   end
-  local all = UI:Button(f, "Reset everything", 140, 24, function()
-    UI:Confirm("Put every part of the frames back as it came?", function()
+  local all = UI:Button(f, "Reset this size", 130, 24, function()
+    local key = E.pvKey or "5"
+    local msg = key == "5" and "Put every part of the party frames back as it came? (Raid sizes without changes of their own use these.)"
+      or "Drop this raid size's own changes? It uses the party frames' changes again."
+    UI:Confirm(msg, function()
       if combat() then S:Print("HealAssist: after this fight."); return end
-      L().ed = nil; E.refreshAll(); after()
+      if key == "5" then L().ed = nil elseif type(L().edBy) == "table" then L().edBy[key] = nil end
+      E.refreshAll(); after(); EW.hintSize()
     end, "Reset")
   end)
   all:SetPoint("BOTTOMLEFT", 14, 14)
+  -- r60: which frames are edited (a raid size uses the party's changes until it gets its own)
+  local szl = UI:Text(f, "Frames:", "small"); szl:SetPoint("LEFT", all, "RIGHT", 12, 0)
+  local szo = {}
+  for _, e in ipairs(E.SIZES) do szo[#szo + 1] = { value = e[1], text = e[2] } end
+  EW.size = UI:Dropdown(f, 140, szo, "5", function(v)
+    E.pvKey = v
+    EW.hintSize(); paintPreview(); choose(EW.sel)
+  end)
+  EW.size:SetPoint("LEFT", szl, "RIGHT", 8, 0)
   local done = UI:PrimaryButton(f, "Done", 100, 24, function() f:Hide() end)
   done:SetPoint("BOTTOMRIGHT", -14, 14)
   f:Hide()
+end
+-- the parts list: the fixed parts, then one button per cure your class knows (r60)
+function EW.relist()
+  local side = EW.side
+  if not side then return end
+  local parts = {}
+  for _, p in ipairs(E.PARTS) do parts[#parts + 1] = p end
+  for _, info in ipairs(dispelButtons()) do parts[#parts + 1] = E.PARTS[E.curePart(info)] end
+  EW.parts = parts
+  wipe(EW.list)
+  for i, p in ipairs(parts) do
+    local btn = EW.btns[i]
+    if not btn then
+      btn = UI:Button(side, "", 112, 20, function(self) if self.partId then choose(self.partId) end end)
+      EW.btns[i] = btn
+    end
+    local col, row = (i - 1) % 2, floor((i - 1) / 2)
+    btn:ClearAllPoints(); btn:SetPoint("TOPLEFT", col * 116, -row * 23)
+    btn.partId = p.id; btn:SetText(p.label); btn:Show()
+    EW.list[p.id] = btn
+  end
+  for i = #parts + 1, #EW.btns do EW.btns[i]:Hide(); EW.btns[i].partId = nil end
+  side.ctl:ClearAllPoints()
+  side.ctl:SetPoint("TOPLEFT", side, "TOPLEFT", 0, -floor((#parts + 1) / 2) * 23 - 8)
+  side.ctl:SetPoint("RIGHT", side, "RIGHT", 0, 0)
+  if EW.sel and not EW.list[EW.sel] then EW.sel = nil end
+end
+function EW.hintSize()
+  if not EW.hint then return end
+  local key = E.pvKey or "5"
+  local name = "the party frames"
+  for _, e in ipairs(E.SIZES) do if e[1] == key and key ~= "5" then name = e[2]:lower() .. " frames" end end
+  local tail = (key ~= "5" and not E.own(key)) and " |cffffd100Uses the party frames' changes until you change something here.|r" or ""
+  EW.hint:SetText("|cffaaaaaaEditing " .. name .. ": click a part (or pick it on the right), drag it, mouse wheel = size." .. tail .. "|r")
 end
 function EW.open()
   if combat() then S:Print("HealAssist: the editor opens out of combat only."); return end
   if not EW.f then build() end
   EW.on = true
+  E.pvKey = S.HAP.size()
+  EW.size:SetValue(E.pvKey)
+  EW.relist(); EW.hintSize()
   EW.f:Show()
   paintPreview(); choose(EW.sel)
 end
