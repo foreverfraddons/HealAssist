@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 64
+local REV = 65
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -4612,7 +4612,10 @@ local function applyLayout()
   liveHandlerAttrs()
   for _, b in ipairs(kids) do updateClicks(b) end
   if S.HAG.LM.on then S.HAG.LM.refresh() end   -- sizes / scale / sort changed while layout mode is open
-  pcall(S.HARD.all)                              -- r55: frame sizes changed: corners again
+  -- r55: frame sizes changed: corners again. r65: only when a size, the scale or the roundness really changed
+  -- (every texture of every frame: it made druids' form changes lag, they re-ran this each time)
+  local rsig = table.concat({ fw, fh, l.w, l.h, l.scale or 1, tostring(RAID.lastOn), select(2, dispelRoom()), tostring(S.HARD.value and S.HARD.value()), tostring(test.on and test.size) }, "|")
+  if rsig ~= S.HARDSig then S.HARDSig = rsig; pcall(S.HARD.all) end
   if S.HAE.win.on then pcall(S.HAE.win.paint) end
 end
 S.HealAssistLayout = applyLayout
@@ -5983,10 +5986,29 @@ refreshRanks = function()
   S.HAResCache = nil                 -- r63: the revive's rank too
   wipe(rwCache); rwAt = nil          -- rank windows follow the ranks in use at once (not next frame)
   dispelCache = nil
-  if header and not combat() then applyLayout() end
   curveState.sig = nil
-  if header and not combat() then for _, b in ipairs(kids) do b.haMarkSig = nil; b.haZonePre = nil; updateClicks(b) end end
+  -- (applyLayout re-does every frame's clicks and marks - r65: no second pass over them after it)
+  if header and not combat() then applyLayout() end
   if S.RefreshHealAssist then S:RefreshHealAssist() end
+end
+-- r65 (user: "Lagging since last update while druid shape shifting"): a form change fires SPELLS_CHANGED
+-- several times without changing a single rank or cure. The spells the frames use are compared; nothing
+-- known changed -> nothing is redone.
+function S.HARanksSig()
+  rankCache = nil; dispelCache = nil
+  buildRanks()
+  local keys = {}
+  for k in pairs(rankCache) do keys[#keys + 1] = tostring(k) end
+  table.sort(keys)
+  local out = {}
+  for _, k in ipairs(keys) do
+    local R = rankCache[k]
+    local ids = {}
+    for _, r in ipairs(R.all or {}) do ids[#ids + 1] = r .. "=" .. tostring(R.byRank[r]) end
+    out[#out + 1] = k .. ":" .. table.concat(ids, ",") .. "/" .. table.concat(R.list or {}, ",")
+  end
+  for _, d in ipairs(dispelButtons()) do out[#out + 1] = "cure:" .. tostring(d.name) .. "=" .. tostring(d.id) .. "/" .. tostring(d.typeList) end
+  return table.concat(out, ";")
 end
 S:On("PLAYER_REGEN_DISABLED", function()
   -- the last moment we may still change clicks (they keep what they cast; nothing depends on health)
@@ -6018,7 +6040,14 @@ local function ranksSoon()
   if not C_Timer then refreshRanks() return end
   if ranksPending then return end
   ranksPending = true
-  C_Timer.After(0.5, function() ranksPending = nil; timedRanks() end)
+  C_Timer.After(0.5, function()
+    ranksPending = nil
+    local hot = S.HealAssistHotDirty
+    local ok, sig = pcall(S.HARanksSig)
+    if ok and sig and sig == S.HARanksLast then S.HealAssistHotDirty = hot; return end   -- r65: the same spells as before (a form change)
+    if ok then S.HARanksLast = sig end
+    timedRanks()
+  end)
 end
 for _, ev in ipairs({ "SPELLS_CHANGED", "LEARNED_SPELL_IN_TAB", "PLAYER_LEVEL_UP" }) do
   S:On(ev, ranksSoon)

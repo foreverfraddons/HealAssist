@@ -260,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 64, "revision line registered")
+check(S.rev == 65, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2225,7 +2225,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 64, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 65, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -2558,6 +2558,29 @@ do
   LK.ed, LK.edBy, LK.edEui, LK.euiCureBy = nil, nil, nil, nil
   LK.eui = oldEui
   known[2870] = nil; S.HAP.applied()
+end
+-- r65: a druid's form change (SPELLS_CHANGED with the same spells) redoes nothing; a real change still does
+do
+  local laid, cornered = 0, 0
+  local realLayout, realAll = S.HealAssistLayout, S.HARD.all
+  local realRefresh = S.RefreshHealAssist
+  local refreshed = 0
+  S.RefreshHealAssist = function(...) refreshed = refreshed + 1; return realRefresh(...) end
+  S.HARD.all = function(...) cornered = cornered + 1; return realAll(...) end
+  fire("SPELLS_CHANGED")                         -- the first time: what's known now is taken in
+  local r0, c0 = refreshed, cornered
+  fire("SPELLS_CHANGED"); fire("SPELLS_CHANGED"); fire("SPELLS_CHANGED")
+  check(refreshed == r0 and cornered == c0, "r65: form changes (same spells) redo nothing (" .. (refreshed - r0) .. " refreshes, " .. (cornered - c0) .. " corner passes)")
+  known[2870] = not known[2870]                  -- a cure learned / gone: that is a real change
+  fire("SPELLS_CHANGED")
+  check(refreshed == r0 + 1, "r65: a real spell change still refreshes")
+  check(cornered == c0, "r65: and the corners stay (no size changed)")
+  known[2870] = not known[2870]; fire("SPELLS_CHANGED")
+  local l = S.db.global.healAssist.look
+  local w0 = l.w; l.w = (l.w or 90) + 7; S.HealAssistLayout()
+  check(cornered == c0 + 1, "r65: a size change does the corners again")
+  l.w = w0; S.HealAssistLayout()
+  S.HARD.all, S.RefreshHealAssist = realAll, realRefresh
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)
