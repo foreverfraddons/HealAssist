@@ -17,11 +17,11 @@ on:
 permissions:
   contents: write
 
-# CurseForge release type: beta unless the repo variable RELEASE_TYPE says "release" (or "alpha").
+# CurseForge release type: release (out of beta since 1.1.0, 2026-12-28) unless the repo variable RELEASE_TYPE says "beta" or "alpha".
 # The packager reads it from the tag: v1.2.3-beta is a beta, v1.2.3 a release. The addon's own
 # version (HealAssist.toc / the patch notes) stays plain 1.2.3.
 env:
-  RELEASE_TYPE: ${{ vars.RELEASE_TYPE || 'beta' }}
+  RELEASE_TYPE: ${{ vars.RELEASE_TYPE || 'release' }}
   # a CurseForge update only once the patch notes hold this many different changes (several tries
   # at one fix are one line there); the repo variable MIN_CHANGES changes it
   MIN_CHANGES: ${{ vars.MIN_CHANGES || '3' }}

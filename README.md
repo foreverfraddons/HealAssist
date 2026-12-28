@@ -52,7 +52,7 @@ Addons can't reach the internet, so HealAssist users in the same guild or group 
 - **What a release does:**
   1. Raises the patch number in `HealAssist.toc`.
   2. Stamps "next" with that version.
-  3. Tags `vX.Y.Z-beta`. The **beta** type comes from repo variable `RELEASE_TYPE` and can be set to `release` or `alpha`.
+  3. Tags `vX.Y.Z` (full releases since 1.1.0). The type comes from repo variable `RELEASE_TYPE` (default `release`; `beta` or `alpha` tag `vX.Y.Z-beta` / `-alpha`).
   4. Packages with BigWigsMods/packager and uploads to CurseForge, with the patch notes as the file changelog, and to a GitHub release.
 - **Needed once, in Settings → Secrets and variables → Actions:**
   - the variable `CF_PROJECT_ID` (the CurseForge project number);

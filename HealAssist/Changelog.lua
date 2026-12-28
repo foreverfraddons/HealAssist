@@ -9,6 +9,7 @@ if S.yield then return end
 S.Changelog = {
   { v = "next",
     changed = {
+      "HealAssist is out of beta: this is its first full release.",
       "Using HealAssist on EllesmereUI's frames is no longer a test feature (Frames tab, \"Use on EllesmereUI's frames\").",
     },
   },
