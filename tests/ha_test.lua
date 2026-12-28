@@ -90,6 +90,9 @@ local function newFrame(kind, name, parent, template)
   if kind == "AuraContainer" then
     if NO_AURA_CONTAINER then error("Unknown frame type 'AuraContainer'") end
     f.__kids2 = {}
+    f.pts = {}
+    function f:ClearAllPoints() self.pts = {} end
+    function f:SetPoint(a, rel, rp, x, y) table.insert(self.pts, { a, rel, rp, x, y }) end
     function f:AddAuraSlot(key, filter, opts)
       self.__filter = filter
       local btn = newFrame("AuraButton")
@@ -257,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 55, "revision line registered")
+check(S.rev == 56, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -752,6 +755,12 @@ do -- r55: the editor's part is a holder of ours; the game's container keeps its
   local seen = WRAPSEEN
   check(hc and hc.haHolder and seen[hc.haHolder] == "timers" and seen[hc] == nil, "r55: timers: a holder of ours is the part, never the container")
   check(hc and hc:GetParent() == hc.haHolder, "r55: the container sits in the holder (moves and sizes with it)")
+  local keepPos = LK.hotPos
+  LK.hotPos = "TOPRIGHT"; S.HealAssistAuraWatch(b)
+  local rc = b.haHots
+  local pt = rc and rc.pts and rc.pts[1]
+  check(rc ~= hc and pt and pt[1] == "TOPRIGHT" and pt[3] == "TOPRIGHT" and pt[2] == rc.haHolder, "r56: a right-corner row is pinned by its right corner (it shrinks to its icons): " .. tostring(pt and pt[1]))
+  LK.hotPos = keepPos; S.HealAssistAuraWatch(b); hc = b.haHots
 end
 local ids = hc and hc.__gcand and hc.__gcand.includeSpellIDs or {}
 check(hc and hc.__gopts.maxFrameCount == 0 and hc.__gopts.candidateFilters == nil, "HoT row declared empty, spells set afterwards (as EllesmereUI does)")

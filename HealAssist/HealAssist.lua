@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 55
+local REV = 56
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -2570,7 +2570,9 @@ local function makeRow(b, gk, size, n, filter, pos, ids, dress, gap)
   c:SetSize(n * (size + gap), size)
   place:ClearAllPoints()
   RAID.placeCorner(place, b, pos)
-  if place ~= c then c:ClearAllPoints(); c:SetPoint("TOPLEFT", place, "TOPLEFT", 0, 0) end
+  -- the game sizes the container to its icons: pin it by the same corner, or one icon sits at the holder's
+  -- far side (r56: Riptide showed mid-frame on the right corner)
+  if place ~= c then c:ClearAllPoints(); c:SetPoint(pos, place, pos, 0, 0) end
   -- lay the icons out from that corner (left corners grow right, right corners grow left)
   local setA = c.SetFlowLayoutAnchorPoint or c.SetAuraLayoutAnchorPoint
   local setG = c.SetFlowLayoutGrowthDirection or c.SetAuraLayoutGrowthDirection
