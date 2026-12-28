@@ -7,7 +7,11 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next" },
+  { v = "next",
+    changed = {
+      "Using HealAssist on EllesmereUI's frames is no longer a test feature (Frames tab, \"Use on EllesmereUI's frames\").",
+    },
+  },
   { v = "1.0.5",
     added = {
       "Every HealAssist window now has Questicus' look: its window, buttons, tick boxes, sliders and dropdowns, and the settings sections down the left with the search box on top. With Questicus installed it takes Questicus' colours, corners and font, and follows them when you change them there. The healing frames keep their own look. Windows move by their title bar, as in Questicus.",

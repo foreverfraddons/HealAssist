@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 63
+local REV = 64
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -6828,12 +6828,12 @@ local function buildLook(p)
   end
   p.checks = {}
   p.checks.on = chk("Show the HealAssist frames", "on", nil, function(v) if v and not anchor then if combat() then S:Print("HealAssist: the frames appear after combat.") else buildFrames() end end end)
-  -- r52 (experimental): HealAssist clicks + rank areas on EllesmereUI's raid frames
-  p.eui = UI:Check(p, "Use on EllesmereUI's frames |cffff9933(test)|r", L().eui, function(v)
+  -- r52: HealAssist clicks + rank areas on EllesmereUI's raid frames (r64, user: "Unmark ellesmere mode as experimental")
+  p.eui = UI:Check(p, "Use on EllesmereUI's frames", L().eui, function(v)
     if combat() then S:Print("HealAssist: after this fight."); p.eui:SetChecked(L().eui and true or false) return end
     S.HAX.set(v); p.eui:SetChecked(L().eui and true or false)
-  end, { "Experimental: your HealAssist clicks (spells, ranks, rank areas on the bar, rank marks, target / menu, revive) on EllesmereUI's raid and party frames.",
-    "EllesmereUI's own click-casting must be off. Untick \"Show the HealAssist frames\" to use only theirs.", "Their frames keep their own look and get your cure buttons too (beside them or in the bar's edge: Auras tab); timers and the magnifier stay on HealAssist's frames.",
+  end, { "Your HealAssist clicks (spells, ranks, rank areas on the bar, rank marks, target / menu, revive) on EllesmereUI's raid and party frames.",
+    "EllesmereUI's own click-casting must be off. Untick \"Show the HealAssist frames\" to use only theirs.", "Their frames keep their own look and get your cure buttons too (beside them or in the corner of their bar: Auras tab); timers and the magnifier stay on HealAssist's frames.",
     "Other raid frame addons that hand their frames to click-casters (the way Clique works) get them too." })
   p.eui:SetPoint("TOPLEFT", 300, y + 26)
   p.layoutBtn = UI:Button(p, "Layout mode...", 150, 22, function() if not combat() and win then win:Hide() end; S.HAG.layout(true) end,
