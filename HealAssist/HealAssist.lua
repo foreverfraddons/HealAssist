@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 56
+local REV = 57
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -254,7 +254,7 @@ local LOOK = {
   rangeFade = true, rangeAlpha = 0.4, rangeText = true, classColor = true, castBy = "id", at = nil, healthText = "percent", selfTest = false, zones = true,
   dispel = "right", dispelSize = 16, dispelColor = true, dispelText = true, dispelMine = true, dispelIdle = 0.3, dispelEngine = true, dispelWash = 0.15, rankRange = 50, hots = true, hotWho = "mine", hotSize = 14, hotMax = 3, hotPos = "TOPLEFT", roles = true, roleSize = 16, debuffs = true, debuffSize = 14, debuffMax = 3, deadRes = true,
   reach = true, reachCH = 12.5, reachWG = 15,
-  soul = true, eui = false, round = 5,
+  soul = true, eui = false, round = 5, euiCure = "beside",
   sortScope = "group", combatVis = "off", fadeAlpha = 0.35, groupLabels = true, lgrid = true, lsnap = true, lgridSize = 16,
 }
 
@@ -298,10 +298,555 @@ local function oldPlainBinds(binds)
   return n == 4
 end
 
+-- r57: profiles (user 2026-12-28: "build a profile system with import export"; switching by group size).
+-- A profile = { look = {...}, classes = {...} }, kept in healAssist.profiles. The one in use is ALSO
+-- reachable as healAssist.look / .classes (the same tables), so every other part of HealAssist keeps
+-- reading store().look / store().classes as before. The saved file writes it twice (WoW doesn't keep
+-- shared tables); on the next load the copy in look / classes is taken as the newest (so an older
+-- HealAssist, which only knows look / classes, still reads and keeps the settings in use).
+do
+local P = { ready = nil }
+S.HAP = P
+local floor = math.floor
+local function secret(v) return issecretvalue and issecretvalue(v) or false end
+local function inFight() return InCombatLockdown and InCombatLockdown() and true or false end
+function P.me()
+  local n = UnitName and UnitName("player")
+  local r = GetRealmName and GetRealmName()
+  if type(n) ~= "string" or n == "" or secret(n) then return nil end
+  if type(r) ~= "string" or secret(r) then r = "?" end
+  return n .. "-" .. r
+end
+function P.copy(v, depth)
+  depth = depth or 0
+  if type(v) ~= "table" then return v end
+  if depth > 30 then return {} end
+  local o = {}
+  for k, x in pairs(v) do o[k] = P.copy(x, depth + 1) end
+  return o
+end
+local function fix(p)
+  if type(p) ~= "table" then p = {} end
+  if type(p.look) ~= "table" then p.look = {} end
+  if type(p.classes) ~= "table" then p.classes = {} end
+  return p
+end
+P.fix = fix
+-- once per session: profiles set up, the one in use pointed at by h.look / h.classes
+function P.init(h)
+  if P.ready == h then
+    local p = h.profiles[h.profLoaded]
+    if p then h.look, h.classes = p.look, p.classes end     -- (keeps them pointed at the profile in use)
+    return
+  end
+  if type(h.profiles) ~= "table" then h.profiles = {} end
+  local pr = h.profiles
+  for k, p in pairs(pr) do if type(k) ~= "string" or k == "" then pr[k] = nil else pr[k] = fix(p) end end
+  local cur = (type(h.profLoaded) == "string" and pr[h.profLoaded]) and h.profLoaded or nil
+  if not cur then
+    local cp = { look = type(h.look) == "table" and h.look or nil, classes = type(h.classes) == "table" and h.classes or nil }
+    if not pr.Default then
+      -- first time with profiles: the settings as they are become "Default"
+      cur = "Default"
+      pr[cur] = fix(cp)
+    elseif cp.look or cp.classes then
+      -- the profile in use went missing: its settings are kept as a profile of their own (Default stays)
+      cur = "Recovered"
+      local i = 1
+      while pr[cur] do i = i + 1; cur = "Recovered " .. i end
+      pr[cur] = fix(cp)
+    else
+      cur = "Default"
+    end
+  else
+    if type(h.look) == "table" then pr[cur].look = h.look end
+    if type(h.classes) == "table" then pr[cur].classes = h.classes end
+  end
+  if not pr.Default then pr.Default = fix({}) end
+  h.profLoaded = cur
+  if type(h.profChar) ~= "table" then h.profChar = {} end
+  if type(h.profAuto) ~= "table" then h.profAuto = {} end
+  if type(h.tanks) ~= "table" then h.tanks = {} end
+  h.look, h.classes = pr[cur].look, pr[cur].classes
+  P.ready, P.h = h, h
+  P.claim()
+  local w = P.want()
+  if w and w ~= cur then P.point(w) end                    -- (nothing is built yet: just point at it)
+end
+-- this character's own profile (a new character starts on Default)
+function P.claim()
+  local h, me = P.h, P.me()
+  if not h or not me then return end
+  local c = h.profChar[me]
+  if type(c) ~= "string" or not h.profiles[c] then h.profChar[me] = "Default" end
+end
+function P.auto()
+  local h, me = P.h, P.me()
+  if not h or not me then return nil end
+  local a = h.profAuto[me]
+  if type(a) ~= "table" then a = {}; h.profAuto[me] = a end
+  return a
+end
+-- the group-size key used by the layouts: "5" (solo / party), "10", "20", "40"
+function P.size()
+  if S.HAG and S.HAG.sizeKey then local ok, k = pcall(S.HAG.sizeKey); if ok and k then return k end end
+  return "5"
+end
+-- the profile this character should be on now
+function P.want()
+  local h, me = P.h, P.me()
+  if not h then return nil end
+  local a = me and h.profAuto[me]
+  if type(a) == "table" and a.on then
+    local n = a[P.size()]
+    if type(n) == "string" and h.profiles[n] then return n end
+  end
+  local c = me and h.profChar[me]
+  if type(c) == "string" and h.profiles[c] then return c end
+  return h.profiles[h.profLoaded] and h.profLoaded or "Default"
+end
+function P.point(name)
+  local h = P.h
+  local p = h.profiles[name]
+  h.profLoaded = name
+  h.look, h.classes = p.look, p.classes
+end
+-- switch now (out of a fight); in a fight it happens once the fight is over. Returns true when done now
+function P.switch(name)
+  local h = P.h
+  if not h or type(name) ~= "string" or not h.profiles[name] then return false end
+  if name == h.profLoaded then return true end
+  if inFight() then P.pending = true; return false end
+  P.point(name)
+  if P.applied then local ok, err = pcall(P.applied); if not ok and S.HANoteErr then pcall(S.HANoteErr, err) end end
+  return true
+end
+function P.check()
+  if not P.h then return end
+  if inFight() then P.pending = true return end
+  P.pending = nil
+  P.claim()
+  local w = P.want()
+  if w and w ~= P.h.profLoaded then P.switch(w) end
+end
+-- this character picks a profile (the switch-by-itself rules still win where one is set)
+function P.use(name)
+  local h, me = P.h, P.me()
+  if not h or not me or not h.profiles[name] then return false end
+  h.profChar[me] = name
+  P.check()
+  return true
+end
+function P.names()
+  local out = {}
+  for k in pairs(P.h and P.h.profiles or {}) do if k ~= "Default" then out[#out + 1] = k end end
+  table.sort(out, function(a, b) return a:lower() < b:lower() end)
+  table.insert(out, 1, "Default")
+  return out
+end
+-- a name typed by the player: trimmed, 1-32 letters, no "|" (colour codes) - nil + why when not usable
+function P.okName(n, except)
+  if type(n) ~= "string" then return nil, "no name" end
+  n = n:gsub("^%s+", ""):gsub("%s+$", ""):gsub("|", "")
+  if n == "" then return nil, "no name" end
+  if #n > 32 then return nil, "too long (32 letters at most)" end
+  if P.h.profiles[n] and n ~= except then return nil, "a profile with that name exists" end
+  return n
+end
+-- a free name like "Raid healing 2"
+function P.freeName(base)
+  base = (type(base) == "string" and base ~= "") and base:sub(1, 28) or "Profile"
+  if not P.h.profiles[base] then return base end
+  for i = 2, 99 do local n = base .. " " .. i; if not P.h.profiles[n] then return n end end
+  return base .. " " .. tostring(floor((GetTime and GetTime() or 0) % 10000))
+end
+function P.new(name, copyOf)
+  local n, why = P.okName(name)
+  if not n then return nil, why end
+  local src = copyOf and P.h.profiles[copyOf]
+  P.h.profiles[n] = src and fix(P.copy(src)) or fix({})
+  return n
+end
+function P.rename(old, new)
+  local h = P.h
+  if old == "Default" then return nil, "Default keeps its name" end
+  if not h.profiles[old] then return nil, "no such profile" end
+  local n, why = P.okName(new, old)
+  if not n then return nil, why end
+  if n == old then return n end
+  h.profiles[n], h.profiles[old] = h.profiles[old], nil
+  if h.profLoaded == old then h.profLoaded = n end
+  for k, v in pairs(h.profChar) do if v == old then h.profChar[k] = n end end
+  for _, a in pairs(h.profAuto) do if type(a) == "table" then for k, v in pairs(a) do if v == old then a[k] = n end end end end
+  return n
+end
+function P.delete(name)
+  local h = P.h
+  if name == "Default" then return nil, "Default can't be deleted" end
+  if not h.profiles[name] then return nil, "no such profile" end
+  if inFight() then return nil, "after the fight" end
+  for k, v in pairs(h.profChar) do if v == name then h.profChar[k] = "Default" end end
+  for _, a in pairs(h.profAuto) do if type(a) == "table" then for k, v in pairs(a) do if v == name then a[k] = nil end end end end
+  if h.profLoaded == name then
+    local w = P.want()
+    P.switch((w and w ~= name) and w or "Default")
+  end
+  h.profiles[name] = nil
+  return true
+end
+-- which characters use a profile ("Baelgor, Zugzug")
+function P.users(name)
+  local out = {}
+  for k, v in pairs(P.h.profChar) do if v == name then out[#out + 1] = (k:match("^(.-)%-") or k) end end
+  table.sort(out)
+  return out
+end
+
+-- the string: "!HA1!" .. base64(data) .. "!" .. adler32(data). Only plain values (text, numbers,
+-- true / false, tables) go in and come out: a string can never run code; a broken or changed one is refused.
+local function ser(v, out, depth)
+  local t = type(v)
+  if secret(v) then out[#out + 1] = "F"
+  elseif t == "string" then out[#out + 1] = "s" .. #v .. ":" .. v
+  elseif t == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then v = 0 end
+    out[#out + 1] = "n" .. string.format("%.15g", v) .. ";"
+  elseif t == "boolean" then out[#out + 1] = v and "T" or "F"
+  elseif t == "table" then
+    out[#out + 1] = "{"
+    if depth < 20 then
+      for k, x in pairs(v) do
+        local kt, xt = type(k), type(x)
+        if (kt == "string" or kt == "number") and not secret(k) and (xt == "string" or xt == "number" or xt == "boolean" or xt == "table") then
+          ser(k, out, depth + 1); ser(x, out, depth + 1)
+        end
+      end
+    end
+    out[#out + 1] = "}"
+  else out[#out + 1] = "F" end
+end
+function P.ser(v) local out = {}; ser(v, out, 0); return table.concat(out) end
+function P.parse(s)
+  if type(s) ~= "string" then return nil end
+  local pos, n, len = 1, 0, #s
+  local sub, find = string.sub, string.find
+  local function val(depth)
+    n = n + 1
+    if n > 60000 or depth > 22 then error("too big", 0) end
+    local c = sub(s, pos, pos)
+    if c == "s" then
+      local colon = find(s, ":", pos + 1, true)
+      local l = colon and tonumber(sub(s, pos + 1, colon - 1))
+      if not l or l < 0 or l % 1 ~= 0 or colon + l > len then error("bad", 0) end
+      local v = sub(s, colon + 1, colon + l)
+      pos = colon + l + 1
+      return v
+    elseif c == "n" then
+      local semi = find(s, ";", pos + 1, true)
+      local v = semi and tonumber(sub(s, pos + 1, semi - 1))
+      if not v or v ~= v or v == math.huge or v == -math.huge then error("bad", 0) end
+      pos = semi + 1
+      return v
+    elseif c == "T" then pos = pos + 1; return true
+    elseif c == "F" then pos = pos + 1; return false
+    elseif c == "{" then
+      pos = pos + 1
+      local t = {}
+      while true do
+        if pos > len then error("bad", 0) end
+        if sub(s, pos, pos) == "}" then pos = pos + 1; return t end
+        local k = val(depth + 1)
+        if type(k) ~= "string" and type(k) ~= "number" then error("bad", 0) end
+        t[k] = val(depth + 1)
+      end
+    end
+    error("bad", 0)
+  end
+  local ok, v = pcall(val, 0)
+  if not ok or pos ~= len + 1 then return nil end
+  return v
+end
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64I = {}
+for i = 1, 64 do B64I[B64:byte(i)] = i - 1 end
+function P.enc(s)
+  local out, sub = {}, string.sub
+  for i = 1, #s, 3 do
+    local a, b, c = s:byte(i, i + 2)
+    local n = a * 65536 + (b or 0) * 256 + (c or 0)
+    local c1, c2, c3, c4 = floor(n / 262144) % 64, floor(n / 4096) % 64, floor(n / 64) % 64, n % 64
+    out[#out + 1] = sub(B64, c1 + 1, c1 + 1) .. sub(B64, c2 + 1, c2 + 1) .. (b and sub(B64, c3 + 1, c3 + 1) or "=") .. (c and sub(B64, c4 + 1, c4 + 1) or "=")
+  end
+  return table.concat(out)
+end
+function P.dec(s)
+  if type(s) ~= "string" or #s % 4 ~= 0 then return nil end
+  local out, char = {}, string.char
+  for i = 1, #s, 4 do
+    local w, x, y, z = s:byte(i, i + 3)
+    local a, b = B64I[w], B64I[x]
+    local c = (y == 61) and 0 or B64I[y]
+    local d = (z == 61) and 0 or B64I[z]
+    if not (a and b and c and d) then return nil end
+    if (y == 61 or z == 61) and i + 3 ~= #s then return nil end
+    if y == 61 and z ~= 61 then return nil end
+    local n = a * 262144 + b * 4096 + c * 64 + d
+    local o1, o2, o3 = floor(n / 65536) % 256, floor(n / 256) % 256, n % 256
+    if y == 61 then out[#out + 1] = char(o1)
+    elseif z == 61 then out[#out + 1] = char(o1, o2)
+    else out[#out + 1] = char(o1, o2, o3) end
+  end
+  return table.concat(out)
+end
+function P.sum(s)
+  local a, b = 1, 0
+  for i = 1, #s do a = (a + s:byte(i)) % 65521; b = (b + a) % 65521 end
+  return string.format("%04x%04x", b, a)            -- (two halves: WoW's %x is 32-bit signed on Windows)
+end
+-- what goes in a string (want: clicks, ranks, look, pos, spells = true / false)
+local LOOKPOS = { at = true, layouts = true }
+function P.pack(p, want)
+  local out = {}
+  if want.look then
+    local l = {}
+    for k, v in pairs(p.look) do if not LOOKPOS[k] then l[k] = P.copy(v) end end
+    out.look = l
+  end
+  if want.pos then out.pos = { at = P.copy(p.look.at), layouts = P.copy(p.look.layouts) } end
+  for cls, c in pairs(p.classes) do
+    if type(cls) == "string" and type(c) == "table" then
+      local e = {}
+      if want.clicks and type(c.binds) == "table" then e.binds = P.copy(c.binds); e.combat = c.combat end
+      if want.ranks and type(c.spells) == "table" then e.spells = P.copy(c.spells) end
+      if want.spells and type(c.custom) == "table" then e.custom = P.copy(c.custom) end
+      if next(e) then out.classes = out.classes or {}; out.classes[cls] = e end
+    end
+  end
+  return out
+end
+function P.export(name, want)
+  local h = P.h
+  local p = h and h.profiles[name]
+  if not p then return nil end
+  local cls = UnitClass and select(2, UnitClass("player"))
+  local data = { v = 1, name = name, class = cls, rev = S.rev, parts = P.pack(p, want) }
+  local raw = P.ser(data)
+  return "!HA1!" .. P.enc(raw) .. "!" .. P.sum(raw)
+end
+-- a pasted string -> its data, or nil + why
+function P.decode(str)
+  if type(str) ~= "string" then return nil, "nothing pasted" end
+  str = str:gsub("%s+", "")
+  if str == "" then return nil, "nothing pasted" end
+  if #str > 400000 then return nil, "too long" end
+  local body, sum = str:match("^!HA1!([A-Za-z0-9+/=]+)!(%x%x%x%x%x%x%x%x)$")
+  if not body then return nil, "not a HealAssist string" end
+  local raw = P.dec(body)
+  if not raw then return nil, "the string is broken" end
+  if P.sum(raw) ~= sum:lower() then return nil, "the string was changed or cut off" end
+  local data = P.parse(raw)
+  if type(data) ~= "table" or type(data.parts) ~= "table" then return nil, "the string is broken" end
+  if type(data.name) ~= "string" then data.name = "Imported" end
+  data.name = data.name:gsub("|", ""):sub(1, 32)
+  if data.name == "" then data.name = "Imported" end
+  return data
+end
+-- values of the wrong kind are left out (the defaults fill them in), at every level a string can reach
+local function num(v) return type(v) == "number" and v or nil end
+local function cleanEd(v)
+  local out = {}
+  if type(v) ~= "table" then return out end
+  for id, e in pairs(v) do
+    if type(id) == "string" and type(e) == "table" then
+      local o = { x = num(e.x), y = num(e.y), s = num(e.s), o = num(e.o) }
+      if e.hide == true then o.hide = true end
+      if e.when == "fight" or e.when == "calm" then o.when = e.when end
+      if type(e.col) == "table" and num(e.col[1]) and num(e.col[2]) and num(e.col[3]) then o.col = { e.col[1], e.col[2], e.col[3] } end
+      if o.s then o.s = math.max(0.3, math.min(3, o.s)) end
+      if o.o then o.o = math.max(0, math.min(1, o.o)) end
+      if next(o) then out[id] = o end
+    end
+  end
+  return out
+end
+local ANCHORS = { TOPLEFT = true, TOP = true, TOPRIGHT = true, LEFT = true, CENTER = true, RIGHT = true, BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true }
+local function cleanAt(v)
+  if type(v) ~= "table" or not ANCHORS[v[1]] then return nil end
+  return { v[1], ANCHORS[v[2]] and v[2] or v[1], num(v[3]) or 0, num(v[4]) or 0 }
+end
+local function cleanLayouts(v)
+  local out = {}
+  if type(v) ~= "table" then return out end
+  for k, t in pairs(v) do
+    if type(k) == "string" and type(t) == "table" then
+      local o = {}
+      for id, pt in pairs(t) do if type(id) == "string" and type(pt) == "table" and num(pt[1]) and num(pt[2]) then o[id] = { pt[1], pt[2] } end end
+      out[k] = o
+    end
+  end
+  return out
+end
+local function cleanRaid(v)
+  local out, d = {}, P.raidDefaults or {}
+  if type(v) ~= "table" then return out end
+  for k, x in pairs(v) do if type(k) == "string" and d[k] ~= nil and type(d[k]) == type(x) then out[k] = x end end
+  if type(v.keyList) == "table" then
+    out.keyList = {}
+    for i, row in ipairs(v.keyList) do
+      if type(row) == "table" and type(row.key) == "string" then
+        out.keyList[i] = { key = row.key, spell = (type(row.spell) == "string") and row.spell or nil, rank = (type(row.rank) == "string" or type(row.rank) == "number") and row.rank or nil }
+      end
+    end
+  end
+  if type(v.tier) == "table" then out.tier = {}; for k, x in pairs(v.tier) do if (type(k) == "number" or type(k) == "string") and (type(x) == "number" or type(x) == "string") then out.tier[k] = x end end end
+  return out
+end
+local LOOKTABLE = { ed = cleanEd, layouts = cleanLayouts, raid = cleanRaid,
+  groupNick = function(v) local o = {}; if type(v) == "table" then for k, x in pairs(v) do if type(k) == "number" and type(x) == "string" then o[k] = x:gsub("|", ""):sub(1, 24) end end end return o end }
+local function cleanLook(src)
+  local out = {}
+  local d = P.defaults or {}
+  for k, v in pairs(src) do
+    if type(k) == "string" and not LOOKPOS[k] then
+      if LOOKTABLE[k] then out[k] = LOOKTABLE[k](v)
+      elseif type(v) ~= "table" and (d[k] == nil or type(d[k]) == type(v)) then out[k] = v end
+    end
+  end
+  return out
+end
+local function scalars(t)
+  local o = {}
+  for k, v in pairs(t) do if type(k) == "string" and (type(v) == "string" or type(v) == "number" or type(v) == "boolean") then o[k] = v end end
+  return o
+end
+local function cleanSteps(v)
+  local o = { th = {}, off = {} }
+  if type(v.th) == "table" then for r, x in pairs(v.th) do if type(r) == "number" and type(x) == "number" then o.th[r] = math.max(0, math.min(100, x)) end end end
+  if type(v.off) == "table" then for r, x in pairs(v.off) do if type(r) == "number" and x == true then o.off[r] = true end end end
+  if v.below == "skip" or v.below == "low" then o.below = v.below end
+  return o
+end
+local function cleanClass(e, c)
+  if type(e.binds) == "table" then
+    local b = {}
+    for k, v in pairs(e.binds) do if type(k) == "string" and type(v) == "table" and type(v.kind) == "string" then b[k] = scalars(v) end end
+    c.binds = b
+    if type(e.combat) == "string" then c.combat = e.combat end
+  end
+  if type(e.spells) == "table" then
+    local sp = {}
+    for k, v in pairs(e.spells) do
+      if type(k) == "string" and type(v) == "table" then
+        local o = cleanSteps(v)
+        if type(v.tank) == "table" then o.tank = cleanSteps(v.tank) end
+        sp[k] = o
+      end
+    end
+    c.spells = sp
+  end
+  if type(e.custom) == "table" then
+    local list = {}
+    for _, v in ipairs(e.custom) do
+      if type(v) == "table" and (type(v.id) == "number" or type(v.name) == "string") then
+        list[#list + 1] = { id = num(v.id), name = type(v.name) == "string" and v.name:gsub("|", "") or nil }
+      end
+    end
+    c.custom = list
+  end
+end
+P.cleanLook = cleanLook
+-- write a string's parts into a profile (in place: the profile in use keeps its tables)
+function P.put(p, parts)
+  if type(parts.look) == "table" then
+    local at, lay = p.look.at, p.look.layouts
+    for k in pairs(p.look) do p.look[k] = nil end
+    for k, v in pairs(cleanLook(parts.look)) do p.look[k] = v end
+    p.look.at, p.look.layouts = at, lay
+  end
+  if type(parts.pos) == "table" then
+    local at = cleanAt(parts.pos.at)
+    if at then p.look.at = at end
+    if type(parts.pos.layouts) == "table" then p.look.layouts = cleanLayouts(parts.pos.layouts) end
+  end
+  if type(parts.classes) == "table" then
+    for cls, e in pairs(parts.classes) do
+      if type(cls) == "string" and type(e) == "table" then
+        local c = p.classes[cls]
+        if type(c) ~= "table" then c = {}; p.classes[cls] = c end
+        cleanClass(e, c)
+      end
+    end
+  end
+end
+-- import: as a new profile (asNew = its name) or into the profile in use
+function P.import(data, asNew)
+  local h = P.h
+  if inFight() then return nil, "after the fight" end
+  local target
+  if asNew then
+    local n, why = P.okName(asNew)
+    if not n then return nil, why end
+    h.profiles[n] = fix({})
+    P.put(h.profiles[n], data.parts)
+    return n
+  end
+  target = h.profLoaded
+  P.put(h.profiles[target], data.parts)
+  if P.applied then local ok, err = pcall(P.applied); if not ok and S.HANoteErr then pcall(S.HANoteErr, err) end end
+  return target
+end
+-- the preview lines for a pasted string (myClass: the reader's class)
+function P.describe(data, myCls)
+  local parts = data.parts
+  local cn = function(c) return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]) or (type(c) == "string" and (c:sub(1, 1) .. c:sub(2):lower())) or "?" end
+  local lines = { "\"" .. data.name .. "\" from a " .. cn(data.class) .. (type(data.rev) == "number" and (" - HealAssist r" .. data.rev) or "") }
+  local holds = {}
+  local c = type(parts.classes) == "table" and parts.classes[myCls]
+  if type(c) == "table" and type(c.binds) == "table" then
+    local n = 0
+    for _, v in pairs(c.binds) do if type(v) == "table" and v.kind and v.kind ~= "none" then n = n + 1 end end
+    holds[#holds + 1] = n .. " clicks"
+  end
+  if type(c) == "table" and type(c.spells) == "table" then
+    local n, tank = 0, false
+    for _, v in pairs(c.spells) do if type(v) == "table" then n = n + 1; if type(v.tank) == "table" then tank = true end end end
+    holds[#holds + 1] = "ranks for " .. n .. " spells" .. (tank and " (+ tank steps)" or "")
+  end
+  if type(c) == "table" and type(c.custom) == "table" and #c.custom > 0 then holds[#holds + 1] = #c.custom .. " own spells" end
+  if type(parts.look) == "table" then
+    local e = 0
+    if type(parts.look.ed) == "table" then for _ in pairs(parts.look.ed) do e = e + 1 end end
+    holds[#holds + 1] = "the look" .. (e > 0 and (" with " .. e .. " edited parts") or "")
+  end
+  if type(parts.pos) == "table" then holds[#holds + 1] = "frame positions" end
+  lines[#lines + 1] = #holds > 0 and ("Holds: " .. table.concat(holds, ", ")) or "Holds nothing for your class"
+  if not c and type(parts.classes) == "table" and next(parts.classes) then
+    lines[#lines + 1] = "|cffff9933Its clicks and ranks are for another class: they apply when you play that class.|r"
+  end
+  -- clicks with spells you don't know yet
+  if type(c) == "table" and type(c.binds) == "table" and P.known then
+    local miss, seen = {}, {}
+    for _, v in pairs(c.binds) do
+      if type(v) == "table" and type(v.key) == "string" and not seen[v.key] and not P.known(v.key) then seen[v.key] = true; miss[#miss + 1] = P.spellName(v.key) end
+    end
+    table.sort(miss)
+    if #miss > 0 then lines[#lines + 1] = "|cffff9933" .. #miss .. " spell" .. (#miss > 1 and "s" or "") .. " you don't know (" .. table.concat(miss, ", ") .. ") stay unused until you learn them.|r" end
+  end
+  return lines
+end
+P.defaults = LOOK
+P.known = knownKey
+P.spellName = sname
+S:On("PLAYER_ENTERING_WORLD", function() pcall(P.check) end)
+S:On("GROUP_ROSTER_UPDATE", function() pcall(P.check) end)
+S:On("PLAYER_REGEN_ENABLED", function() if P.pending then pcall(P.check) end end)
+end
+
 local function store()
   local g = G()
   g.healAssist = type(g.healAssist) == "table" and g.healAssist or {}
   local h = g.healAssist
+  S.HAP.init(h)                                    -- r57: the profile in use is h.look / h.classes
   h.look = type(h.look) == "table" and h.look or {}
   for k, v in pairs(LOOK) do if h.look[k] == nil then h.look[k] = v end end
   if not h.look.cleanV1 then h.look.cleanV1 = true; h.look.markNums = false end   -- r7: rank numbers off (too busy)
@@ -371,7 +916,7 @@ local function spellCfg(key)
   s.below = s.below or "low"
   return s
 end
-local function th(key, r) local v = tonumber(spellCfg(key).th[r]); if v then return v end return defaultTh(key, r) end
+local function th(key, r) local v = tonumber(S.HARL.cfg(key).th[r]); if v then return v end return defaultTh(key, r) end   -- r57: the tank's steps on tanks
 -- the ranks switched off for a spell (read straight from the saved settings: the rank cache is
 -- built from inside CL(), so it must not call CL() itself)
 rankOff = function(key)
@@ -387,7 +932,7 @@ function S.HealAssistToggleRank(key, r)
   local R = key and ranks(key)
   if not R or not R.byRank[r] then return false, "not learned" end
   if combat() then return false, "combat" end
-  local cfg = spellCfg(key)
+  local cfg = S.HARL.cfgW(key)                     -- r57: in the Tanks view: the tank's own switches
   cfg.off = type(cfg.off) == "table" and cfg.off or {}
   if not cfg.off[r] then
     local left = 0
@@ -423,19 +968,102 @@ local function missingPct(u)
   return nil
 end
 S.HealAssistMissing = missingPct
+-- r57: a second set of rank steps for tanks (user: "a role specific ranks layout that can detect that
+-- they are a tank and apply a different configuration of ranks as they have significant more health").
+-- spellCfg(key).tank = { th, off, below }: made by the first change in the Ranks tab's Tanks view (a copy
+-- of Everyone's), used on the frames of tanks. RL.ctx says which steps the code is working with right
+-- now: "tank" / false while a frame is worked out (RL.run), nil = the Ranks tab's view (RL.view).
+do
+local RL = { ctx = nil, view = false }
+S.HARL = RL
+function RL.on() local c = RL.ctx; if c == nil then c = RL.view end; return c == "tank" end
+local function tankOf(s)
+  local t = s.tank
+  if type(t) ~= "table" then return nil end
+  if type(t.th) ~= "table" then t.th = {} end
+  if type(t.off) ~= "table" then t.off = {} end
+  if t.below ~= "skip" and t.below ~= "low" then t.below = s.below end
+  return t
+end
+-- the steps to read: the tank's own (on a tank's frame / in the Tanks view) when the spell has them
+function RL.cfg(key) local s = spellCfg(key); if RL.on() then return tankOf(s) or s end return s end
+-- the steps to change: in the Tanks view the first change copies Everyone's, after that only the tank's change
+function RL.cfgW(key)
+  local s = spellCfg(key)
+  if not RL.on() then return s end
+  if not tankOf(s) then
+    local off, thc = {}, {}
+    for r, v in pairs(type(s.off) == "table" and s.off or {}) do off[r] = v end
+    for r, v in pairs(s.th) do thc[r] = v end
+    s.tank = { th = thc, off = off, below = s.below }
+  end
+  return tankOf(s)
+end
+function RL.has(key) return type(spellCfg(key).tank) == "table" end
+function RL.reset(key) spellCfg(key).tank = nil end
+-- the ranks in use for these steps (a tank's switched-off ranks are its own)
+function RL.list(key, R)
+  if not RL.on() then return R.list end
+  local t = tankOf(spellCfg(key))
+  if not t then return R.list end
+  local use = {}
+  for _, r in ipairs(R.all or R.list) do if not t.off[r] then use[#use + 1] = r end end
+  return #use > 0 and use or (R.all or R.list)
+end
+-- your own list of tanks, by name (lower case, no realm): store().tanks[name] = true
+function RL.key(n)
+  if type(n) ~= "string" or isSecret(n) then return nil end
+  n = n:gsub("%-.*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if n == "" or n:find("|", 1, true) then return nil end
+  return n:lower()
+end
+function RL.unitKey(u) return RL.key(try(UnitName, u)) end
+function RL.names()
+  local out = {}
+  for n in pairs(store().tanks) do if type(n) == "string" then out[#out + 1] = n end end
+  table.sort(out)
+  return out
+end
+function RL.mark(n, on)
+  local k = RL.key(n)
+  if not k then return nil end
+  store().tanks[k] = on and true or nil
+  return k
+end
+-- is the person on this frame a tank? Their tank role (when the game lets addons read it), the raid's
+-- Main Tank, or a name on your list. No guessing from class or form (user, r39).
+function RL.isTank(b)
+  local u = b and b:GetAttribute("unit")
+  if type(u) ~= "string" or isSecret(u) or not exists(u) then return false end
+  local k = RL.unitKey(u)
+  if k and store().tanks[k] then return true end
+  local r = RAID.roleRead and RAID.roleRead(u)        -- (a fresh read: the role icon's cache stays its own)
+  return r == "TANK" or r == "MAINTANK"
+end
+-- run fn for one frame with that frame's steps
+function RL.run(b, fn, ...)
+  local prev = RL.ctx
+  RL.ctx = (b and b.haTank) and "tank" or false
+  local ok, a = pcall(fn, ...)
+  RL.ctx = prev
+  if not ok then error(a, 0) end
+  return a
+end
+end
 
 -- the rank for a missing amount (highest known rank whose step is reached)
 local function pickRank(key, miss)
   local R = ranks(key)
   if not R or not R.max then return nil end
   local best, floorTh = nil, 0
-  for _, r in ipairs(R.list) do
+  local list = S.HARL.list(key, R)
+  for _, r in ipairs(list) do
     floorTh = max(floorTh, th(key, r))     -- steps never go down (a higher rank needs at least as much)
     if (miss or 0) >= floorTh then best = r end
   end
   if not best then
-    if spellCfg(key).below == "skip" then return nil end
-    best = R.list[1]
+    if S.HARL.cfg(key).below == "skip" then return nil end
+    best = list[1]
   end
   return best
 end
@@ -506,15 +1134,17 @@ local function resolve(b, u, forCombat)
   local R = ranks(key)
   if not R or not R.max then return "none", nil, sname(key) .. " |cffff5555(not learned)|r" end
   local r, badge
-  if b.kind == "max" then r = R.max
+  local list = S.HARL.list(key, R)                 -- r57: a tank's own ranks in use on a tank's frame
+  local top = list[#list] or R.max
+  if b.kind == "max" then r = top
   elseif b.kind == "rank" then
     local want = tonumber(b.rank) or 1
-    for _, x in ipairs(R.list) do if x <= want then r = x end end
-    r = r or R.list[1]
+    for _, x in ipairs(list) do if x <= want then r = x end end
+    r = r or list[1]
   else  -- smart = rank by where you click: the frame itself (a click outside the bar areas,
         -- or with the areas off) casts the fallback rank; the rank zones cast their own ranks
     local cm = CL().combat
-    if cm == "mid" then r = R.list[ceil(#R.list / 2)] elseif cm == "low" then r = R.list[1] else r = R.max end
+    if cm == "mid" then r = list[ceil(#list / 2)] elseif cm == "low" then r = list[1] else r = top end
   end
   local short = SPELLS[key].group and (key == "CH" and "CH" or "G") or "R"
   badge = short .. r
@@ -594,12 +1224,14 @@ local function computeWindows(key)
   local out = {}
   if not R or not R.max then return out end
   local eff, f = {}, 0
-  for i, r in ipairs(R.list) do f = max(f, th(key, r)); eff[i] = f end
-  for i, r in ipairs(R.list) do
+  local list = S.HARL.list(key, R)                 -- r57: a tank's ranks in use on a tank's frame
+  for i, r in ipairs(list) do f = max(f, th(key, r)); eff[i] = f end
+  local below = S.HARL.cfg(key).below
+  for i, r in ipairs(list) do
     local nextTh = eff[i + 1]
     local lo = nextTh and (1 - nextTh / 100) or 0
     local hi = 1 - eff[i] / 100
-    if i == 1 and spellCfg(key).below ~= "skip" then hi = 1 end
+    if i == 1 and below ~= "skip" then hi = 1 end
     if hi > lo then out[#out + 1] = { r = r, lo = max(0, lo), hi = min(1, hi) } end
   end
   return out
@@ -612,13 +1244,14 @@ local function rwEntry(key)
   if key == nil then return { list = computeWindows(key), marks = "", curves = "" } end
   local now = GetTime()
   if rwAt ~= now then wipe(rwCache); rwAt = now end
-  local e = rwCache[key]
+  local ck = (S.HARL.on() and S.HARL.has(key)) and (key .. "#T") or key     -- r57: a tank's steps cached apart
+  local e = rwCache[ck]
   if not e then
     local list = computeWindows(key)
     local a, b = {}, {}
     for i, w in ipairs(list) do a[i] = w.r .. "/" .. w.hi; b[i] = w.r .. "/" .. w.lo .. "/" .. w.hi end
     e = { list = list, marks = table.concat(a, ","), curves = table.concat(b, ",") }
-    rwCache[key] = e
+    rwCache[ck] = e
   end
   return e
 end
@@ -638,6 +1271,7 @@ local function detectScale()
   end
 end
 local function buildCurves(key)
+  if S.HARL.on() then return S.HARL.run(nil, buildCurves, key) end   -- r57: one set of badge curves (Everyone's steps)
   local sig = key and (key .. ":" .. rwEntry(key).curves) or ""
   if curveState.sig == sig then return curveState.list end
   curveState.sig, curveState.list = sig, {}
@@ -1065,8 +1699,11 @@ end
 
 -- rank marks on the health bar: a thin line where each rank's step starts
 local function layoutMarks(b, key)
+  -- r57: with this frame's steps (paint already runs that way; other addons' frames are drawn from elsewhere)
+  if S.HARL.ctx == nil and not b.fakeIndex then return S.HARL.run(b, layoutMarks, b, key) end
   local l = L()
-  local sig = (key or "") .. ":" .. tostring(l.marks) .. ":" .. tostring(l.markNums) .. ":" .. floor(b:GetWidth() + 0.5) .. ":" .. (curveState.sig or "")
+  local tankSteps = key and S.HARL.on() and S.HARL.has(key) or false   -- r57: blue marks = the tank's steps
+  local sig = (key or "") .. ":" .. tostring(l.marks) .. ":" .. tostring(l.markNums) .. ":" .. floor(b:GetWidth() + 0.5) .. ":" .. (curveState.sig or "") .. ":" .. tostring(tankSteps)
   if key then sig = sig .. rwEntry(key).marks end
   if b.haMarkSig == sig then return end
   b.haMarkSig = sig
@@ -1084,7 +1721,8 @@ local function layoutMarks(b, key)
       lastX = x
       i = i + 1
       local m = marks[i]
-      if not m then m = over:CreateTexture(nil, "OVERLAY"); m:SetColorTexture(0, 0, 0, 0.6); m:SetSize(2, 4); marks[i] = m end
+      if not m then m = over:CreateTexture(nil, "OVERLAY"); m:SetSize(2, 4); marks[i] = m end
+      if tankSteps then m:SetColorTexture(0.3, 0.6, 1, 0.95) else m:SetColorTexture(0, 0, 0, 0.6) end
       m:ClearAllPoints(); m:SetPoint("TOP", hp, "TOPLEFT", x, 0); m:Show()
       if l.markNums then
         local n = nums[i]
@@ -1176,6 +1814,7 @@ do
 local RDEF = { when = "raid", w = 72, h = 34, perCol = 5, spacing = 2, names = 6,
   tiers = true, keys = false, mag = false, badges = false, magScale = 1.3, magSide = "RIGHT",
   hotPos = "TOPRIGHT", hotSize = 10 }
+S.HAP.raidDefaults = RDEF                 -- r57: imported raid settings are checked against these
 local KEYDEF = { { key = "1", spell = "main", rank = "tier1" }, { key = "2", spell = "main", rank = "tier2" },
   { key = "3", spell = "main", rank = "tier3" }, { key = "4", spell = "main", rank = "top" }, { key = "5", spell = "group", rank = "top" } }
 local GROUPKEY = { SHAMAN = "CH", PRIEST = "POH" }
@@ -1627,6 +2266,17 @@ S.HealAssistUngate = ungate
 end
 local function updateClicks(b, forCombat)
   if combat() then return end
+  -- r57: worked out with this frame's steps (a tank's own on a tank)
+  local RLx = S.HARL
+  if RLx.busyU ~= b then
+    b.haTank = RLx.isTank(b) or nil
+    local prevB = RLx.busyU
+    RLx.busyU = b
+    local ok, err = pcall(RLx.run, b, updateClicks, b, forCombat)
+    RLx.busyU = prevB
+    if not ok then error(err, 0) end
+    return
+  end
   local u = b:GetAttribute("unit")
   -- the magnifier gets its person in combat: its clicks must be ready anyway. r51: so must a button that
   -- has nobody yet at the pull (someone joins in the fight, a raid group block the game fills in combat)
@@ -1663,7 +2313,12 @@ local function updateClicks(b, forCombat)
   setAttr(b, "ha-res", RAID.revive())
   RAID.keyAttrs(b, u, forCombat)
   if S.HealAssistZones then S.HealAssistZones(b) end
-  if b.haMag or b.haForeign then return end   -- the magnifier changes person in combat: no fixed-unit parts (r52: nor other addons' frames)
+  if b.haMag then return end   -- the magnifier changes person in combat: no fixed-unit parts
+  if b.haForeign then                -- r57: other addons' frames get cure buttons that follow their person (useparent-unit)
+    if S.HealAssistDispelButtons then S.HealAssistDispelButtons(b) end
+    if S.HealAssistCureWatch then pcall(S.HealAssistCureWatch, b) end
+    return
+  end
   if S.HealAssistDispelButtons then S.HealAssistDispelButtons(b) end
   if S.HealAssistAuraWatch then pcall(S.HealAssistAuraWatch, b) end
 end
@@ -1728,6 +2383,7 @@ function S.HealAssistZones(b)
   local pre = tostring(key) .. "|" .. (key and rwEntry(key).curves or "") .. "|" .. tostring(b:GetAttribute("unit")) .. "|"
     .. floor((b:GetWidth() or 0) + 0.5) .. "x" .. floor((b:GetHeight() or 0) + 0.5) .. "|" .. tostring(l.zones)
     .. "|" .. (raidOn and ("R" .. (tierR and table.concat(tierR, ",") or "-")) or "N") .. "|" .. tostring(b:GetAttribute("ha-key1")) .. tostring(rc.keys)
+    .. "|" .. tostring(b.haTank)
   local nowT = GetTime()
   if b.haZonePre == pre and nowT - (b.haZoneAt or 0) < 1 then return end
   b.haZonePre, b.haZoneAt = pre, nowT
@@ -2232,23 +2888,57 @@ function S.HealAssistDispelButtons(b)
   if not b or (combat() and not b.fakeIndex) then return end
   b.haDispel = b.haDispel or {}
   local l = L()
-  local list = (l.dispel ~= "off") and dispelButtons() or {}
+  -- r57: on another addon's frame (EllesmereUI): beside it like on ours, inside its bar's right edge, or none
+  local foreign = b.haForeign and true or false
+  local mode = foreign and l.euiCure or "beside"
+  if mode ~= "edge" and mode ~= "off" then mode = "beside" end
+  local list = (l.dispel ~= "off" and mode ~= "off") and dispelButtons() or {}
   local size, _, n = dispelRoom()
+  if foreign and n > 0 then                                  -- sized to their frame
+    local fh = b:GetHeight()
+    fh = (type(fh) == "number" and not isSecret(fh) and fh > 0) and fh or (l.h or 40)
+    size = max(8, min(l.dispelSize or 16, floor((fh - 2 * (n - 1)) / n)))
+    local ed = S.HAE.get("curebtns")
+    if ed and tonumber(ed.s) then size = max(6, floor(size * tonumber(ed.s) + 0.5)) end
+  end
   local total = n * size + (n - 1) * 2
+  local hp = b.haHp or b.hp or b
   for i, info in ipairs(list) do
     local d = b.haDispel[i] or makeDispelButton(b, i)
-    d:SetSize(size, size)
     d:ClearAllPoints()
-    local y = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height
-    local ed = S.HAE.get("curebtns") or {}               -- r55: the editor's offset
-    local ox, oy = tonumber(ed.x) or 0, tonumber(ed.y) or 0
-    if l.dispel == "left" then d:SetPoint("TOPRIGHT", b, "LEFT", -2 + ox, y + oy)
-    else d:SetPoint("TOPLEFT", b, "RIGHT", 2 + ox, y + oy) end
+    if mode == "edge" then
+      -- a strip on the right end of their health bar (split when you have more cures); only the game's
+      -- glow shows it - when it's clear the strip can't be seen (a click there still casts the cure)
+      local hw, hh = hp:GetWidth(), hp:GetHeight()
+      hw = (type(hw) == "number" and not isSecret(hw) and hw > 0) and hw or 80
+      hh = (type(hh) == "number" and not isSecret(hh) and hh > 0) and hh or 30
+      local sw = max(8, min(14, floor(hw * 0.12)))
+      local sh = max(4, floor((hh - (#list - 1)) / #list))
+      d:SetSize(sw, sh)
+      d:SetPoint("TOPRIGHT", hp, "TOPRIGHT", 0, -(i - 1) * (sh + 1))
+      d:SetFrameLevel(max((hp.GetFrameLevel and hp:GetFrameLevel() or 0) + 12, b:GetFrameLevel() + 14))   -- above the rank areas
+      d.icon:Hide(); d.edge:SetAlpha(0)
+    else
+      d:SetSize(size, size)
+      local y = total / 2 - (i - 1) * (size + 2)          -- stacked, centred on the frame's height
+      local ed = S.HAE.get("curebtns") or {}               -- r55: the editor's offset
+      local ox, oy = tonumber(ed.x) or 0, tonumber(ed.y) or 0
+      if l.dispel == "left" then d:SetPoint("TOPRIGHT", b, "LEFT", -2 + ox, y + oy)
+      else d:SetPoint("TOPLEFT", b, "RIGHT", 2 + ox, y + oy) end
+      d:SetFrameLevel(b:GetFrameLevel() + 14)
+      d.icon:Show(); d.edge:SetAlpha(1)
+    end
+    d.haEdgeMode = (mode == "edge") or nil
     d.icon:SetTexture(info.icon)
     S.HARD.reclip(d.icon); S.HARD.reclip(d.edge)
     d.haInfo, d.haTypes = info, info.types
     if not b.fakeIndex then
-      setAttr(d, "unit", b:GetAttribute("unit"))
+      if foreign then
+        -- their header moves people around in a fight: the button asks its frame who it's on
+        setAttr(d, "unit", nil); setAttr(d, "useparent-unit", true)
+      else
+        setAttr(d, "unit", b:GetAttribute("unit"))
+      end
       setAttr(d, "type1", "spell"); setAttr(d, "spell1", info.name)
       setAttr(d, "type2", "spell"); setAttr(d, "spell2", info.name)
     end
@@ -2394,17 +3084,18 @@ local function makeFrameWatch(b)
   return c, btn
 end
 -- glow on a cure button, only for the types it cures
-local function makeCureWatch(d, types)
+local function makeCureWatch(d, types, strip)
   local c = newContainer(d)
   if not c then return nil end
   c:SetAllPoints(d)
   c:SetFrameLevel(d:GetFrameLevel() + 2)
   local btn = addSlot(c, "hacure", d, function(btn)
     local hold = CreateFrame("Frame", nil, btn)
-    hold:SetPoint("TOPLEFT", d, "TOPLEFT", -2, 2); hold:SetPoint("BOTTOMRIGHT", d, "BOTTOMRIGHT", 2, -2)
+    local o = strip and 0 or 2                           -- r57: a strip inside a bar glows on itself only
+    hold:SetPoint("TOPLEFT", d, "TOPLEFT", -o, o); hold:SetPoint("BOTTOMRIGHT", d, "BOTTOMRIGHT", o, -o)
     local glow = hold:CreateTexture(nil, "OVERLAY")
     glow:SetAllPoints(hold)
-    glow:SetTexture(WHITE); glow:SetBlendMode("ADD"); glow:SetAlpha(0.55)
+    glow:SetTexture(WHITE); glow:SetBlendMode("ADD"); glow:SetAlpha(strip and 0.95 or 0.55)
     btn:AddDispelTypeTexture(glow, { style = STYLE.PreserveAsset or 3, showWhenHarmful = true, customDispelColorMap = dispelColorMap(types) })
   end)
   if not btn then return nil end
@@ -2781,12 +3472,21 @@ function S.HealAssistAuraWatch(b)
     if w.haWashF then w.haWashF:SetAlpha(l.dispelWash or 0.15) end
     if w.haIcon then w.haIcon:SetShown(l.dispelText and true or false) end
   end
+  S.HealAssistCureWatch(b, u, open)
+end
+-- the glow on a frame's cure buttons (r57: also on other addons' frames)
+function S.HealAssistCureWatch(b, u, open)
+  if not b or b.fakeIndex or combat() then return end
+  if u == nil then u = b:GetAttribute("unit") end
+  if open == nil then open = auraOpen() end
+  local l = L()
+  local want = l.dispelEngine and (l.dispelColor or l.dispel ~= "off") and engine.ok ~= false
   for _, d in ipairs(b.haDispel or EMPTY_W) do
-    if d:IsShown() and d.haTypes then
-      local sig = d.haInfo and d.haInfo.typeList or ""
-      if d.haWatch and d.haWatchSig ~= sig then d.haWatch:Hide(); d.haWatch = nil end
+    if want and d:IsShown() and d.haTypes then
+      local sig = (d.haInfo and d.haInfo.typeList or "") .. (d.haEdgeMode and "|edge" or "")
+      if d.haWatch and d.haWatchSig ~= sig then d.haWatch:Hide(); d.haWatch = nil; d.haWatchUnit = nil end
       if not d.haWatch then
-        if open then d.haWatch = makeCureWatch(d, d.haTypes); d.haWatchSig = sig else waitFor(b) end
+        if open then d.haWatch = makeCureWatch(d, d.haTypes, d.haEdgeMode); d.haWatchSig = sig else waitFor(b) end
       end
       if d.haWatch then
         d.haWatch:Show()
@@ -2995,6 +3695,15 @@ end
 
 local paintBadges
 local function paint(b)
+  local RLx = S.HARL                                -- r57: drawn with this frame's steps (rank marks)
+  if RLx.busyP ~= b then
+    local prevB = RLx.busyP
+    RLx.busyP = b
+    local ok, err = pcall(RLx.run, b, paint, b)
+    RLx.busyP = prevB
+    if not ok then error(err, 0) end
+    return
+  end
   local u = b:GetAttribute("unit")
   if not u or not exists(u) then return end
   local l = L()
@@ -3858,6 +4567,7 @@ local function unbind(f)
   end
   for i = 1, 5 do f:SetAttribute("ha-sv-type-hakey" .. i, nil); f:SetAttribute("ha-sv-spell-hakey" .. i, nil) end
   for _, z in ipairs(f.haZones or NONE) do z:Hide() end
+  for _, d in ipairs(f.haDispel or NONE) do d:Hide(); if d.haWatch then d.haWatch:Hide() end end   -- r57: our cure buttons
   f.haZoneSig, f.haZonePre, f.haMarkSig = nil, nil, nil
   for _, m in ipairs(f.haMarks or NONE) do m:Hide() end
   for _, m in ipairs(f.haMarkNums or NONE) do m:Hide() end
@@ -5436,7 +6146,7 @@ local BAND = { { 0.25, 0.75, 0.35 }, { 0.2, 0.55, 0.9 }, { 0.85, 0.65, 0.15 }, {
 -- (r48: the neighbours are the nearest ranks still in use - a switched-off rank is hidden, so it can't block a pin)
 local function clampStep(key, r, v)
   v = max(0, min(100, floor(v + 0.5)))
-  local offT = spellCfg(key).off
+  local offT = S.HARL.cfg(key).off
   local function isOff(x) return type(offT) == "table" and offT[x] end
   for x = r - 1, 1, -1 do if not isOff(x) then v = max(v, th(key, x)); break end end
   for x = r + 1, topRank(key) do if not isOff(x) then v = min(v, th(key, x)); break end end
@@ -5444,7 +6154,8 @@ local function clampStep(key, r, v)
 end
 local function setStep(key, r, v)
   if not key or not r then return end
-  spellCfg(key).th[r] = clampStep(key, r, v)
+  local v2 = clampStep(key, r, v)
+  S.HARL.cfgW(key).th[r] = v2                    -- r57: in the Tanks view: the tank's step
 end
 S.HealAssistSetStep = setStep
 local function buildRankVisual(p, top, height)
@@ -5553,7 +6264,7 @@ local function buildRankVisual(p, top, height)
     end)
     pn:SetScript("OnMouseUp", function(self, btn)
       if btn == "RightButton" and p.key and not v.dragging then
-        spellCfg(p.key).th[self.rank] = nil
+        S.HARL.cfgW(p.key).th[self.rank] = nil
         refreshAll(); p:Refresh()
         return
       end
@@ -5604,7 +6315,7 @@ local function buildRankVisual(p, top, height)
       end
     end
     local first = wins[1] and wins[1].hi or 0
-    if first < 1 and spellCfg(key).below == "skip" then
+    if first < 1 and S.HARL.cfg(key).below == "skip" then
       local mTop = (1 - first) * 100
       local x1 = self:XFor(min(mTop, rg))
       if BW - x1 >= 1 then
@@ -5618,7 +6329,7 @@ local function buildRankVisual(p, top, height)
     -- pins: two staggered rows so close steps don't overlap
     -- r48: a switched-off rank has no pin at all (user: "it shouldn't show up in the slide bar")
     local lastX = { -100, -100 }
-    local cfgOff = spellCfg(key).off
+    local cfgOff = S.HARL.cfg(key).off
     for r = 1, n do
      local pn = pin(r)
      pn.rank = r
@@ -5671,6 +6382,7 @@ local function buildRanks(p)
   p.key = nil
   local hint = UI:Text(p, "|cffaaaaaaEach rank's step is where its click area on the health bar starts: a click where the green bar ends casts that area's rank. Switch ranks off below to leave them out (their area goes to the next rank down).|r", "small")
   hint:SetPoint("TOPLEFT", 14, -6); hint:SetWidth(W - 28); hint:SetJustifyH("LEFT")
+  p.hint, p.hintAll = hint, hint:GetText()
   local sl = UI:Text(p, "Spell:", "small"); sl:SetPoint("TOPLEFT", 14, -52)
   p.spell = UI:Dropdown(p, 220, spellOptions, nil, function(v)
     if v == "__add" then p:Refresh(); S:ShowHealAssistSpells() return end   -- r52: the spell shown stays
@@ -5678,6 +6390,15 @@ local function buildRanks(p)
   end)
   p.spell:SetPoint("TOPLEFT", 60, -46)
   p.icon = p:CreateTexture(nil, "ARTWORK"); p.icon:SetSize(22, 22); p.icon:SetPoint("LEFT", p.spell, "RIGHT", 8, 0)
+  -- r57: Everyone's steps, or the tanks' own (used on tanks' frames)
+  local vl = UI:Text(p, "Steps for:", "small"); vl:SetPoint("TOPLEFT", 330, -52)
+  p.view = UI:Dropdown(p, 130, { { value = "all", text = "Everyone" }, { value = "tank", text = "Tanks" } }, "all", function(v)
+    S.HARL.view = (v == "tank") and "tank" or false
+    p:Refresh()
+    if test.on then for _, b in pairs(test.frames) do b.haMarkSig = nil end end
+  end)
+  p.view:SetPoint("TOPLEFT", 398, -46)
+  p:HookScript("OnHide", function() S.HARL.view = false; p.view:SetValue("all") end)
   -- the steps are set only by dragging the pins on the bar
   buildRankVisual(p, -80, 320)
   local yb = -408
@@ -5701,7 +6422,7 @@ local function buildRanks(p)
       if not GameTooltip or not p.key then return end
       GameTooltip:SetOwner(self, "ANCHOR_TOP")
       local R = ranks(p.key)
-      local offT = spellCfg(p.key).off
+      local offT = S.HARL.cfg(p.key).off
       if not (R and R.byRank[self.rank]) then GameTooltip:AddLine("Rank " .. self.rank .. ": not learned", 0.7, 0.7, 0.7)
       elseif type(offT) == "table" and offT[self.rank] then GameTooltip:AddLine("Rank " .. self.rank .. ": off", 1, 0.5, 0.5); GameTooltip:AddLine("Click to use it again.", 0.8, 0.8, 0.8)
       else GameTooltip:AddLine("Rank " .. self.rank .. ": used", 0.4, 1, 0.4); GameTooltip:AddLine("Click to switch it off: its part of the bar goes to the next rank down, and rank picks skip it.", 0.8, 0.8, 0.8, true) end
@@ -5714,7 +6435,7 @@ local function buildRanks(p)
     local key = self.key
     local R = key and ranks(key)
     local n = key and min(12, topRank(key)) or 0
-    local offT = key and spellCfg(key).off
+    local offT = key and S.HARL.cfg(key).off
     for r, c in ipairs(self.chips) do
       if r > n then c:Hide() else
         c:Show()
@@ -5731,24 +6452,83 @@ local function buildRanks(p)
   yb = yb - 34
   local bl = UI:Text(p, "Missing less than the first step:", "small"); bl:SetPoint("TOPLEFT", 14, yb - 5)
   p.below = UI:Dropdown(p, 200, { { value = "low", text = "Cast the lowest rank" }, { value = "skip", text = "Don't cast" } }, "low",
-    function(v) if p.key then spellCfg(p.key).below = v; refreshAll(); p:Refresh() end end)
+    function(v) if p.key then S.HARL.cfgW(p.key).below = v; refreshAll(); p:Refresh() end end)
   p.below:SetPoint("TOPLEFT", 230, yb)
   yb = yb - 30
   p.example = UI:Text(p, "", "small"); p.example:SetPoint("TOPLEFT", 14, yb); p.example:SetWidth(W - 28); p.example:SetJustifyH("LEFT")
+  -- r57: who counts as a tank (shown in the Tanks view)
+  local tk = CreateFrame("Frame", nil, p)
+  tk:SetPoint("TOPLEFT", 0, yb - 34); tk:SetSize(W, 96)
+  p.tank = tk
+  local tl = UI:Text(tk, "Always a tank:", "small"); tl:SetPoint("TOPLEFT", 14, -5)
+  local function addTank(name)
+    local k = S.HARL.mark(name, true)
+    if not k then S:Print("HealAssist: type a name first.") return end
+    p.tankEdit:SetText(""); p.tankEdit:ClearFocus()
+    refreshAll(); p:Refresh()
+  end
+  p.tankEdit = UI:Edit(tk, 130, 24, "Name", function(_, t) addTank(t) end)
+  p.tankEdit:SetPoint("TOPLEFT", 108, 0)
+  p.tankAdd = UI:Button(tk, "Add", 56, 24, function() addTank(p.tankEdit:GetText()) end)
+  p.tankAdd:SetPoint("TOPLEFT", 244, 0)
+  p.tankTarget = UI:Button(tk, "Add my target", 110, 24, function()
+    local k = exists("target") and bool(try(UnitIsPlayer, "target")) and S.HARL.unitKey("target")
+    if not k then S:Print("HealAssist: target a player first.") return end
+    addTank(k)
+  end)
+  p.tankTarget:SetPoint("TOPLEFT", 306, 0)
+  p.tankDrop = UI:Dropdown(tk, 150, function()
+    local o = {}
+    for _, n in ipairs(S.HARL.names()) do o[#o + 1] = { value = n, text = n } end
+    if #o == 0 then o[1] = { value = "", text = "(nobody yet)" } end
+    return o
+  end, nil, function(v)
+    if v ~= "" then S.HARL.mark(v, false); refreshAll() end
+    p:Refresh()
+  end)
+  p.tankDrop:SetPoint("TOPLEFT", 424, 0)
+  p.tankList = UI:Text(tk, "", "small"); p.tankList:SetPoint("TOPLEFT", 14, -32); p.tankList:SetWidth(W - 28); p.tankList:SetJustifyH("LEFT")
+  p.tankReset = UI:Button(tk, "Use Everyone's steps again", 200, 22, function()
+    if not p.key then return end
+    if combat() then S:Print("HealAssist: after this fight.") return end
+    S.HARL.reset(p.key); refreshAll(); p:Refresh()
+  end, "Drops this spell's tank steps: tanks get Everyone's steps again (the next change here makes a new copy).")
+  p.tankReset:SetPoint("TOPLEFT", 14, -64)
   function p:Refresh()
     local keys = classKeys()
     if not self.key or not SPELLS[self.key] or SPELLS[self.key].class ~= myClass() then self.key = primaryKey() or keys[1] end
     local key = self.key
     self.vis:Show()
-    if not key then self.spell:SetValue(nil); self.spell.text:SetText("|cff777777No healing spells for your class|r"); self.example:SetText(""); self.vis:Layout(); self:RefreshChips(); return end
+    if not key then self.spell:SetValue(nil); self.spell.text:SetText("|cff777777No healing spells for your class|r"); self.example:SetText(""); self.vis:Layout(); self:RefreshChips(); self:RefreshTank(); return end
     self.spell:SetValue(key)
     self.spell.text:SetText(sname(key) .. (knownKey(key) and "" or " |cff777777(not learned)|r"))
     local R = ranks(key)
     self.icon:SetTexture((R and R.icon) or spellIcon(SPELLS[key].ids[1]))
     self.vis:Layout()
     self:RefreshChips()
-    self.below:SetValue(spellCfg(key).below)
+    self.below:SetValue(S.HARL.cfg(key).below)
     self:RefreshText()
+    self:RefreshTank()
+  end
+  function p:RefreshTank()
+    local tankView = S.HARL.view == "tank"
+    self.view:SetValue(tankView and "tank" or "all")
+    self.tank:SetShown(tankView)
+    if tankView then
+      local own = self.key and S.HARL.has(self.key)
+      self.hint:SetText("|cff4d99ffTank steps|r|cffaaaaaa: used on tanks (tank role, raid Main Tank, or your list below); their rank marks show blue. "
+        .. (own and "This spell has its own tank steps." or "Same as Everyone's until you change something here.") .. "|r")
+      local names = S.HARL.names()
+      local shown = {}
+      for i = 1, min(8, #names) do shown[i] = names[i] end
+      local more = (#names > 8) and (" |cff777777and " .. (#names - 8) .. " more|r") or ""
+      self.tankList:SetText(#names > 0 and ("|cffaaaaaaYour list:|r " .. table.concat(shown, ", ") .. more)
+        or "|cff777777Nobody on your list yet. Tank roles and the raid's Main Tank count by themselves.|r")
+      self.tankDrop:SetValue(nil); self.tankDrop.text:SetText("Remove a name...")
+      self.tankReset:SetShown(own and true or false)
+    else
+      self.hint:SetText(self.hintAll)
+    end
   end
   function p:RefreshText()
     local key = self.key
@@ -5777,7 +6557,7 @@ local function buildLook(p)
     if combat() then S:Print("HealAssist: after this fight."); p.eui:SetChecked(L().eui and true or false) return end
     S.HAX.set(v); p.eui:SetChecked(L().eui and true or false)
   end, { "Experimental: your HealAssist clicks (spells, ranks, rank areas on the bar, rank marks, target / menu, revive) on EllesmereUI's raid and party frames.",
-    "EllesmereUI's own click-casting must be off. Untick \"Show the HealAssist frames\" to use only theirs.", "Their frames keep their own look; cure buttons, timers and the magnifier stay on HealAssist's frames.",
+    "EllesmereUI's own click-casting must be off. Untick \"Show the HealAssist frames\" to use only theirs.", "Their frames keep their own look and get your cure buttons too (beside them or in the bar's edge: Auras tab); timers and the magnifier stay on HealAssist's frames.",
     "Other raid frame addons that hand their frames to click-casters (the way Clique works) get them too." })
   p.eui:SetPoint("TOPLEFT", 300, y + 26)
   p.layoutBtn = UI:Button(p, "Layout mode...", 150, 22, function() if not combat() and win then win:Hide() end; S.HAG.layout(true) end,
@@ -5894,7 +6674,16 @@ local function buildDispels(p)
   local pl = UI:Text(p, "Cure buttons:", "small"); pl:SetPoint("TOPLEFT", 16, y - 5)
   p.pos = UI:Dropdown(p, 200, { { value = "right", text = "Outside, after the bar" }, { value = "left", text = "Outside, before the bar" }, { value = "off", text = "Off" } }, L().dispel,
     function(v) L().dispel = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
-  p.pos:SetPoint("TOPLEFT", 150, y); y = y - 34
+  p.pos:SetPoint("TOPLEFT", 150, y)
+  -- r57: cure buttons on EllesmereUI's frames (with "Use on EllesmereUI's frames" on): beside them or in the bar's edge
+  local el = UI:Text(p, "On EllesmereUI:", "small"); el:SetPoint("TOPLEFT", 362, y - 5)
+  p.euiCure = UI:Dropdown(p, 126, { { value = "beside", text = "Beside" }, { value = "edge", text = "Bar's edge" }, { value = "off", text = "Off" } }, L().euiCure,
+    function(v) if combat() then S:Print("HealAssist: after this fight."); p.euiCure:SetValue(L().euiCure) return end
+      L().euiCure = v; refreshAll() end)
+  p.euiCure:SetPoint("TOPLEFT", 458, y); y = y - 34
+  UI:Tip(p.euiCure, "Cure buttons on EllesmereUI's frames", { "With \"Use on EllesmereUI's frames\" on (Frames tab):",
+    "Beside: the same buttons as on HealAssist's frames, beside theirs.", "Bar's edge: a strip at the right end of their health bar lights up in the debuff's colour - click it to cure. That end of the bar casts the cure, not a heal.",
+    "They follow the person when EllesmereUI moves people around, also in a fight." })
   p.size = UI:Slider(p, W - 40, "Button size (max)", 10, 30, 1, L().dispelSize, function(v) L().dispelSize = v; applyLayout(); refreshAll(); if test.on then placeTest() end end)
   p.size:SetPoint("TOPLEFT", 16, y); y = y - 28
   p.idle = UI:Slider(p, W - 40, "Button when not needed", 0, 1, 0.05, L().dispelIdle, function(v) L().dispelIdle = v end, function(v) return floor(v * 100 + 0.5) .. "%" end)
@@ -5944,7 +6733,7 @@ local function buildDispels(p)
   p.list = UI:Text(p, "", "normal"); p.list:SetPoint("TOPLEFT", 16, y); p.list:SetWidth(W - 32); p.list:SetJustifyH("LEFT")
   function p:Refresh()
     dispelCache = nil
-    self.pos:SetValue(L().dispel); self.size:SetValue(L().dispelSize); self.idle:SetValue(L().dispelIdle)
+    self.pos:SetValue(L().dispel); self.size:SetValue(L().dispelSize); self.idle:SetValue(L().dispelIdle); self.euiCure:SetValue(L().euiCure or "beside")
     self.c1:SetChecked(L().dispelColor and true or false); self.c2:SetChecked(L().dispelText and true or false); self.c3:SetChecked(L().dispelMine and true or false)
     self.c4:SetChecked(L().dispelEngine and true or false); self.wash:SetValue(L().dispelWash or 0.15)
     self.h1:SetChecked(L().hots and true or false); self.soul:SetChecked(L().soul and true or false); self.soul:SetShown(myClass() == "PRIEST"); self.hwho:SetValue(L().hotWho or "mine"); self.hpos:SetValue(L().hotPos or "TOPLEFT")
@@ -6292,10 +7081,220 @@ local function buildSearch()
   win:HookScript("OnHide", function() list:Hide() end)
 end
 
+-- r57: a new profile in use: everything that read the old settings is worked out again
+S.HAP.applied = function()
+  -- settings that switch whole parts on or off follow the profile too
+  if L().on and not anchor and not combat() then pcall(buildFrames) end
+  local wantEui = L().eui and true or false
+  if S.HAX and (S.HAX.installed and true or false) ~= wantEui then
+    local ok, done = pcall(S.HAX.set, wantEui)
+    if wantEui and not (ok and done) then L().eui = false end   -- (another click-caster has their frames: not tried again each switch)
+  end
+  customSynced = false
+  S.HealAssistHotDirty = true
+  dispelCache = nil
+  refreshRanks()
+  refreshAll()
+  pcall(S.HARD.all)
+  if S.HAE and S.HAE.refreshAll then pcall(S.HAE.refreshAll) end
+  if test.on then pcall(placeTest) end
+  S:Print("HealAssist: profile \"" .. tostring(store().profLoaded) .. "\" in use.")
+end
+-- r57: "Treat as tank" in the game's right-click menu on a person (where the game lets addons add to it).
+-- (Inside a function: the main chunk is at Lua's 200-locals limit here.)
+;(function()
+  local function add(tag)
+    if not (Menu and Menu.ModifyMenu) then return end
+    pcall(Menu.ModifyMenu, tag, function(_, root, ctx)
+      pcall(function()
+        if type(ctx) ~= "table" or not root or not root.CreateCheckbox then return end
+        local k = S.HARL.key(ctx.name) or (type(ctx.unit) == "string" and S.HARL.unitKey(ctx.unit))
+        if not k then return end
+        if root.CreateDivider then root:CreateDivider() end
+        root:CreateCheckbox("HealAssist: treat as tank", function() return store().tanks[k] and true or false end, function()
+          S.HARL.mark(k, not store().tanks[k])
+          refreshAll(); S:RefreshHealAssist()
+        end)
+      end)
+    end)
+  end
+  for _, t in ipairs({ "MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER", "MENU_UNIT_RAID", "MENU_UNIT_PLAYER", "MENU_UNIT_FRIEND" }) do add(t) end
+end)()
+-- r57: the Profiles tab
+function S.HAP.build(p)
+  local P = S.HAP
+  local sf, c = UI:Scroll(p, W - 16, H - 90)
+  sf:SetPoint("TOPLEFT", 8, -4)
+  local y = -6
+  local hint = UI:Text(c, "|cffaaaaaaA profile holds all of HealAssist's settings: clicks, ranks (with the tank steps), the look and the frame positions. Each character picks one; it can also switch by itself with the group size. Share one as a text string.|r", "small")
+  hint:SetPoint("TOPLEFT", 6, y); hint:SetWidth(W - 50); hint:SetJustifyH("LEFT"); y = y - 46
+  p.useLbl = UI:Text(c, "", "small"); p.useLbl:SetPoint("TOPLEFT", 8, y - 5)
+  local function opts(withNone)
+    local o = {}
+    if withNone then o[1] = { value = "", text = "This character's profile" } end
+    for _, n in ipairs(P.names()) do o[#o + 1] = { value = n, text = n } end
+    return o
+  end
+  p.use = UI:Dropdown(c, 220, function() return opts(false) end, nil, function(v)
+    if combat() then S:Print("HealAssist: after this fight."); p:Refresh() return end
+    P.use(v)
+    local now = store().profLoaded
+    if now ~= v then S:Print("HealAssist: \"" .. v .. "\" is this character's profile now; \"" .. now .. "\" stays in use while the switch-by-itself rule for this group size says so.") end
+    p:Refresh()
+  end)
+  p.use:SetPoint("TOPLEFT", 170, y); y = y - 32
+  p.list = UI:Text(c, "", "small"); p.list:SetPoint("TOPLEFT", 8, y); p.list:SetWidth(W - 50); p.list:SetJustifyH("LEFT")
+  y = y - 96
+  local function after(ok, why) if not ok and why then S:Print("HealAssist: " .. why .. ".") end; p:Refresh() end
+  local bx = 8
+  local function btn(label, w, fn, tip)
+    local b = UI:Button(c, label, w, 24, fn, tip)
+    b:SetPoint("TOPLEFT", bx, y); bx = bx + w + 6
+    return b
+  end
+  p.bNew = btn("New", 64, function()
+    UI:Prompt("Name of the new profile (it starts with HealAssist's own settings):", P.freeName("New profile"), function(n) after(P.new(n)) end)
+  end)
+  p.bCopy = btn("Copy", 64, function()
+    local cur = store().profLoaded
+    UI:Prompt("Name of the copy of \"" .. cur .. "\":", P.freeName(cur .. " copy"), function(n) after(P.new(n, cur)) end)
+  end)
+  p.bRename = btn("Rename", 76, function()
+    local cur = store().profLoaded
+    if cur == "Default" then S:Print("HealAssist: Default keeps its name - make a copy to get one with your name.") return end
+    UI:Prompt("New name for \"" .. cur .. "\":", cur, function(n) after(P.rename(cur, n)) end)
+  end)
+  p.bDelete = btn("Delete", 70, function()
+    local cur = store().profLoaded
+    if cur == "Default" then S:Print("HealAssist: Default can't be deleted.") return end
+    UI:Confirm("Delete the profile \"" .. cur .. "\"? Characters using it go back to Default.", function()
+      if combat() then S:Print("HealAssist: after this fight.") return end
+      after(P.delete(cur))
+    end, "Delete")
+  end)
+  y = y - 36
+  -- switch by itself, per group size (the sizes the layouts use)
+  p.auto = UI:Check(c, "Switch by itself with the group size", false, function(v)
+    local a = P.auto(); if not a then return end
+    a.on = v and true or nil
+    P.check(); p:Refresh()
+  end, "Picks the profile set for the group you're in: solo or party, a raid of up to 10, up to 20, or bigger. Waits for the end of a fight if your group changes during one.")
+  p.auto:SetPoint("TOPLEFT", 8, y); y = y - 28
+  p.sizes = {}
+  local SIZES = { { "5", "Solo or party" }, { "10", "Raid up to 10" }, { "20", "Raid up to 20" }, { "40", "Raid of 40" } }
+  for i, e in ipairs(SIZES) do
+    local col, row = (i - 1) % 2, floor((i - 1) / 2)
+    local lx, ly = 26 + col * 278, y - row * 30
+    local l = UI:Text(c, e[2] .. ":", "small"); l:SetPoint("TOPLEFT", lx, ly - 5)
+    local d = UI:Dropdown(c, 150, function() return opts(true) end, "", function(v)
+      local a = P.auto(); if not a then return end
+      a[e[1]] = (v ~= "") and v or nil
+      P.check(); p:Refresh()
+    end)
+    d:SetPoint("TOPLEFT", lx + 100, ly)
+    p.sizes[e[1]] = d
+  end
+  y = y - 66
+  -- export
+  local eh = UI:Text(c, "|cffffd100Export|r", "normal"); eh:SetPoint("TOPLEFT", 8, y); y = y - 24
+  p.want = { clicks = true, ranks = true, look = true, spells = true, pos = false }
+  local PARTS = { { "clicks", "Clicks" }, { "ranks", "Ranks (with tank steps)" }, { "look", "Look + editor" }, { "spells", "Own spells" }, { "pos", "Frame positions" } }
+  p.wantBox = {}
+  for i, e in ipairs(PARTS) do
+    local col, row = (i - 1) % 3, floor((i - 1) / 3)
+    local ck = UI:Check(c, e[2], p.want[e[1]], function(v) p.want[e[1]] = v and true or false end,
+      e[1] == "pos" and "Left out by default: every screen is different." or nil)
+    ck:SetPoint("TOPLEFT", 8 + col * 186, y - row * 24)
+    p.wantBox[e[1]] = ck
+  end
+  y = y - 52
+  p.make = UI:PrimaryButton(c, "Make the string", 140, 24, function()
+    local str = P.export(store().profLoaded, p.want)
+    if not str then return end
+    p.out:SetText(str); p.out:SetFocus(); p.out:HighlightText()
+    p.outHint:SetText("|cffaaaaaaCtrl+C to copy (" .. #str .. " letters). Profile \"" .. store().profLoaded .. "\".|r")
+  end)
+  p.make:SetPoint("TOPLEFT", 8, y)
+  p.outHint = UI:Text(c, "", "small"); p.outHint:SetPoint("LEFT", p.make, "RIGHT", 10, 0)
+  y = y - 30
+  p.out = UI:Edit(c, W - 60, 24)
+  if p.out.SetMaxLetters then p.out:SetMaxLetters(0) end
+  if p.out.SetMaxBytes then p.out:SetMaxBytes(0) end
+  p.out:SetPoint("TOPLEFT", 8, y); y = y - 40
+  -- import
+  local ih = UI:Text(c, "|cffffd100Import|r", "normal"); ih:SetPoint("TOPLEFT", 8, y); y = y - 24
+  p.inp = UI:Edit(c, W - 60, 24, "Paste a HealAssist string here")
+  if p.inp.SetMaxLetters then p.inp:SetMaxLetters(0) end
+  if p.inp.SetMaxBytes then p.inp:SetMaxBytes(0) end
+  p.inp:SetPoint("TOPLEFT", 8, y); y = y - 32
+  p.prev = UI:Text(c, "", "small"); p.prev:SetPoint("TOPLEFT", 8, y); p.prev:SetWidth(W - 50); p.prev:SetJustifyH("LEFT")
+  y = y - 62
+  p.addNew = UI:PrimaryButton(c, "Add as a new profile", 170, 24, function()
+    local data = p.data
+    if not data then return end
+    UI:Prompt("Name of the new profile:", P.freeName(data.name), function(n)
+      local done, why = P.import(data, n)
+      if not done then S:Print("HealAssist: " .. tostring(why) .. ".") return end
+      p.inp:SetText(""); p.data = nil
+      S:Print("HealAssist: profile \"" .. done .. "\" added - pick it at the top to use it.")
+      p:Refresh()
+    end)
+  end)
+  p.addNew:SetPoint("TOPLEFT", 8, y)
+  p.replace = UI:Button(c, "Replace the profile in use", 190, 24, function()
+    local data = p.data
+    if not data then return end
+    local cur = store().profLoaded
+    UI:Confirm("Put what the string holds into \"" .. cur .. "\"? Its other parts stay as they are.", function()
+      local done, why = P.import(data, nil)
+      if not done then S:Print("HealAssist: " .. tostring(why) .. ".") return end
+      p.inp:SetText(""); p.data = nil
+      S:Print("HealAssist: \"" .. done .. "\" updated from the string.")
+      p:Refresh()
+    end, "Replace")
+  end)
+  p.replace:SetPoint("TOPLEFT", 186, y); y = y - 34
+  c:SetHeight(-y + 10)
+  p.inp:HookScript("OnTextChanged", function(self)
+    local t = self:GetText() or ""
+    if t == "" then p.data = nil; p.prev:SetText(""); p.addNew:SetEnabled(false); p.replace:SetEnabled(false) return end
+    local data, why = P.decode(t)
+    p.data = data
+    if not data then p.prev:SetText("|cffff5555Can't use this string: " .. tostring(why) .. ".|r")
+    else p.prev:SetText(table.concat(P.describe(data, myClass()), "\n")) end
+    p.addNew:SetEnabled(data and true or false); p.replace:SetEnabled(data and true or false)
+  end)
+  p.addNew:SetEnabled(false); p.replace:SetEnabled(false)
+  function p:Refresh()
+    local h = store()
+    local cur = h.profLoaded
+    local me = P.me()
+    self.useLbl:SetText("In use" .. (me and (" on " .. (me:match("^(.-)%-") or me)) or "") .. ":")
+    self.use:SetValue(cur)
+    local lines = {}
+    for _, n in ipairs(P.names()) do
+      local who = P.users(n)
+      local tag = (#who > 0) and table.concat(who, ", ") or "|cff777777not picked by a character|r"
+      if n == "Default" then tag = tag .. " |cff777777(new characters start here)|r" end
+      lines[#lines + 1] = (n == cur and "|cffffd100> " or "|cffffffff  ") .. n .. "|r  |cffaaaaaa- " .. tag .. "|r"
+      if #lines >= 6 then lines[#lines + 1] = "|cff777777  ...|r" break end
+    end
+    self.list:SetText(table.concat(lines, "\n"))
+    self.bRename:SetEnabled(cur ~= "Default"); self.bDelete:SetEnabled(cur ~= "Default")
+    local a = P.auto() or {}
+    self.auto:SetChecked(a.on and true or false)
+    for k, d in pairs(self.sizes) do
+      d:SetEnabled(a.on and true or false)
+      local v = a[k]
+      d:SetValue((type(v) == "string" and h.profiles[v]) and v or "")
+    end
+  end
+end
+
 local function build()
   win = UI:Window("CC_HealAssist", "HealAssist", W, H)
-  local names = { "Clicks", "Ranks", "Frames", "Auras", "Raid" }
-  local builders = { buildClicks, buildRanks, buildLook, buildDispels, buildRaid }
+  local names = { "Clicks", "Ranks", "Frames", "Auras", "Raid", "Profiles" }
+  local builders = { buildClicks, buildRanks, buildLook, buildDispels, buildRaid, S.HAP.build }
   for i = 1, #names do
     local p = CreateFrame("Frame", nil, win)
     p:SetPoint("TOPLEFT", 0, -70); p:SetPoint("BOTTOMRIGHT", 0, 0)

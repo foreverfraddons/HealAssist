@@ -260,7 +260,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 56, "revision line registered")
+check(S.rev == 57, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -1291,7 +1291,7 @@ do
   check(kb.__attr.spell1 == 939, "r47: all ranks back -> top rank again")
   -- no Group heal tab any more
   local tabs = 0; for _ in ipairs(win.pages) do tabs = tabs + 1 end
-  check(tabs == 5, "r47: 5 tabs (Group heal tab gone): " .. tabs)
+  check(tabs == 6, "r47/r57: 6 tabs (Group heal tab gone, Profiles added): " .. tabs)
   -- settings search
   local hits = S.HealAssistSearch("role icon")
   check(#hits >= 1 and hits[1].tab == 3, "r47: search finds role icons on the Frames tab (" .. tostring(hits[1] and hits[1].text) .. ")")
@@ -2126,6 +2126,243 @@ do
   inCombat = false
   check(S.HAE.hidden("curebtns") == false, "r55: cure buttons shown by default")
   LK.round = 0; LK.ed = nil
+end
+-- r57: profiles, tank steps, cure buttons on EllesmereUI's frames
+do
+  local P = S.HAP
+  local h = S.db.global.healAssist
+  check(h.profiles and h.profiles.Default and h.profLoaded == "Default", "r57: today's settings became the Default profile")
+  check(h.look == h.profiles.Default.look and h.classes == h.profiles.Default.classes, "r57: the profile in use is the same tables as look / classes")
+  check(h.profChar["Me-?"] == "Default", "r57: this character is on Default: " .. tostring(h.profChar["Me-?"]))
+  -- an older HealAssist changed look / classes (it doesn't know profiles): kept on the next load
+  do
+    local copyLook = P.copy(h.look); copyLook.spacing = 9
+    h.look = copyLook
+    P.ready = nil; P.init(h)
+    check(h.profiles.Default.look == copyLook and h.look.spacing == 9, "r57: an older version's change to the profile in use is kept")
+    h.look.spacing = 4
+  end
+  -- the profile in use went missing: its settings become "Recovered", Default stays as it was
+  do
+    local def = h.profiles.Default
+    local keepLook, keepClasses = h.look, h.classes
+    local lost = P.copy(h.look); lost.w = 77
+    h.look, h.profLoaded = lost, "Gone"
+    P.ready = nil; P.init(h)
+    check(h.profiles.Default == def and h.profiles.Recovered and h.profiles.Recovered.look.w == 77 and h.profLoaded == "Default", "r57: a missing profile's settings are kept as Recovered, Default untouched")
+    h.profiles.Recovered = nil
+    check(h.look == def.look, "r57: back on Default")
+  end
+  do   -- a reload where the file had both copies (look written after profiles): the copy wins
+    local saved = P.ready
+    local copyLook = P.copy(h.look); copyLook.w = 111
+    local copyClasses = P.copy(h.classes)
+    h.look, h.classes = copyLook, copyClasses
+    P.ready = nil
+    P.init(h)
+    check(h.profiles.Default.look == copyLook and h.look.w == 111, "r57: reload: the newest copy is taken")
+    h.look.w = 92
+  end
+  -- new / copy / rename / delete
+  local oldW = h.look.w
+  local n1 = P.new("Raid healing", "Default")
+  check(n1 == "Raid healing" and h.profiles[n1].look ~= h.look and h.profiles[n1].look.w == oldW, "r57: copy of the profile in use (its own tables)")
+  check(select(2, P.new("Raid healing")) == "a profile with that name exists", "r57: names are unique")
+  check(select(2, P.new("   ")) == "no name", "r57: an empty name is refused")
+  check(P.new("Dungeons") == "Dungeons" and next(h.profiles.Dungeons.look) == nil, "r57: a new profile starts on HealAssist's own settings")
+  check(P.use("Raid healing") and h.profLoaded == "Raid healing" and h.profChar["Me-?"] == "Raid healing", "r57: picked and in use")
+  check(S.db.global.healAssist.look == h.profiles["Raid healing"].look, "r57: L() now reads the new profile")
+  h.look.w = 140
+  check(h.profiles.Default.look.w == oldW, "r57: a change goes to the profile in use only")
+  check(#S.printed > 0 and S.printed[#S.printed]:find("in use"), "r57: switching says which profile is in use")
+  check(P.rename("Raid healing", "Raids") == "Raids" and h.profLoaded == "Raids" and h.profChar["Me-?"] == "Raids", "r57: rename follows everywhere")
+  check(select(2, P.rename("Default", "X")) == "Default keeps its name", "r57: Default keeps its name")
+  check(select(2, P.delete("Default")) == "Default can't be deleted", "r57: Default can't be deleted")
+  -- switch by itself with the group size
+  local a = P.auto(); a.on = true; a["10"] = "Dungeons"
+  IsInRaid = function() return true end; GetNumGroupMembers = function() return 8 end
+  fire("GROUP_ROSTER_UPDATE")
+  check(h.profLoaded == "Dungeons", "r57: raid of 8: the 10 rule's profile")
+  IsInRaid = function() return false end; GetNumGroupMembers = function() return 4 end
+  inCombat = true; fire("GROUP_ROSTER_UPDATE")
+  check(h.profLoaded == "Dungeons" and P.pending, "r57: changed in a fight: waits")
+  inCombat = false; fire("PLAYER_REGEN_ENABLED")
+  check(h.profLoaded == "Raids" and not P.pending, "r57: after the fight: back to this character's profile")
+  a.on = nil
+  -- delete the one in use: back to the character's / Default
+  P.use("Dungeons")
+  check(P.delete("Dungeons") and not h.profiles.Dungeons and h.profLoaded == "Default" and h.profChar["Me-?"] == "Default" and a["10"] == nil, "r57: delete: users go back to Default, rules drop it")
+  P.use("Raids")
+  -- the string
+  check(P.parse(P.ser({ a = "x!:{}s3:", [2] = 1.5, t = true, f = false, n = { -3, 0.25 } })).a == "x!:{}s3:", "r57: text with odd letters comes back as it was")
+  local rt = P.parse(P.ser({ [2] = 1.5, t = true, f = false, n = { -3, 0.25 } }))
+  check(rt[2] == 1.5 and rt.t == true and rt.f == false and rt.n[1] == -3 and rt.n[2] == 0.25, "r57: numbers, true / false, tables come back")
+  check(P.sum("Wikipedia") == "11e60398", "r57: the check sum is Adler-32 (" .. P.sum("Wikipedia") .. ")")
+  check(P.dec(P.enc("a")) == "a" and P.dec(P.enc("ab")) == "ab" and P.dec(P.enc("abc")) == "abc" and P.dec(P.enc("")) == "", "r57: base64 both ways at every length")
+  check(P.parse("s5:ab") == nil and P.parse("{s1:a") == nil and P.parse("n1e999;") == nil and P.parse("x") == nil and P.parse("T T") == nil, "r57: broken data refused")
+  h.look.at = { "CENTER", 10, 20 }; h.look.ed = { name = { x = 3 } }
+  h.classes.SHAMAN.spells.HW = { th = { 0, 25, 50 }, below = "low", tank = { th = { 0, 10, 20 }, off = {} } }
+  local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
+  check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
+  local data, why = P.decode("  " .. str .. "\n")
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 57, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
+  check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
+  local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
+  check(select(2, P.decode(bad)) == "the string was changed or cut off", "r57: a changed string is refused")
+  check(select(2, P.decode(str:sub(1, #str - 30))) ~= nil and not P.decode(str:sub(1, #str - 30)), "r57: a cut-off string is refused")
+  check(select(2, P.decode("hello")) == "not a HealAssist string", "r57: other text is refused")
+  local lines = P.describe(data, "SHAMAN")
+  check(lines[1]:find("\"Raids\" from a ", 1, true) and lines[2]:find("clicks") and lines[2]:find("tank steps") and lines[2]:find("1 edited parts"), "r57: preview: " .. table.concat(lines, " / "))
+  -- a click with a spell this character doesn't know
+  local d2 = P.copy(data); d2.parts.classes.SHAMAN.binds["shift|3"] = { kind = "smart", key = "NOSUCH" }
+  SPELLS_NOSUCH = nil
+  local l2 = P.describe(d2, "SHAMAN")
+  check(l2[#l2]:find("don't know"), "r57: unknown spells are named")
+  check(P.describe(data, "PRIEST")[3]:find("another class"), "r57: another class's string says so")
+  -- import as a new profile; values of the wrong kind are dropped
+  data.parts.look.w = "wide"; data.parts.look.h = 33
+  data.parts.look.ed = { curebtns = 5, name = { x = 3, s = 99, col = { 1, "x", 0 }, junk = {} } }
+  data.parts.look.raid = { w = 70, h = "tall", keyList = { { key = "1", spell = {}, rank = "top" }, 5 } }
+  data.parts.look.weird = { deep = { 1 } }
+  data.parts.classes.SHAMAN.binds["|3"] = { kind = "smart", key = { "x" } }
+  data.parts.classes.SHAMAN.custom = { { id = 123, name = { "x" } }, "bad" }
+  data.parts.pos = { at = { point = {} }, layouts = { ["5"] = { main = { 1, "x" }, g1 = { 10, 20 } } } }
+  local nn = P.import(data, P.freeName(data.name))
+  check(nn == "Raids 2" and h.profiles[nn].look.w == nil and h.profiles[nn].look.h == 33 and h.profiles[nn].look.at == nil, "r57: imported as a new profile, a wrong value left out")
+  check(h.profLoaded == "Raids", "r57: importing as new doesn't switch")
+  local pl = h.profiles[nn]
+  check(pl.look.ed.curebtns == nil and pl.look.ed.name.x == 3 and pl.look.ed.name.s == 3 and pl.look.ed.name.col == nil and pl.look.ed.name.junk == nil, "r57: editor parts cleaned at every level")
+  check(pl.look.raid.w == 70 and pl.look.raid.h == nil and pl.look.raid.keyList[1].spell == nil and pl.look.raid.keyList[2] == nil and pl.look.weird == nil, "r57: raid settings cleaned, unknown tables dropped")
+  check(pl.classes.SHAMAN.binds["|3"].key == nil and pl.classes.SHAMAN.custom[1].id == 123 and pl.classes.SHAMAN.custom[1].name == nil and #pl.classes.SHAMAN.custom == 1, "r57: clicks and own spells cleaned")
+  check(pl.look.at == nil and pl.look.layouts["5"].main == nil and pl.look.layouts["5"].g1[1] == 10, "r57: a broken position left out, good ones kept")
+  -- replace the profile in use: positions kept, the string's parts in place
+  local lookTbl = h.look
+  data.parts.look.h = 44
+  check(P.import(data, nil) == "Raids" and h.look == lookTbl and h.look.h == 44 and h.look.at and h.look.at[2] == 10, "r57: replace: same tables, positions kept")
+  inCombat = true
+  check(select(2, P.import(data, "X")) == "after the fight", "r57: no import in a fight")
+  inCombat = false
+  -- the Profiles tab draws
+  local pp = win and win.pages[6]
+  check(pp and pp.Refresh, "r57: Profiles tab")
+  local okR, errR = pcall(pp.Refresh, pp)
+  check(okR and pp.list:GetText():find("Raids"), "r57: Profiles tab lists the profiles: " .. tostring(errR))
+  pp.inp:SetText(str); if pp.inp.__scripts and pp.inp.__scripts.OnTextChanged then pp.inp.__scripts.OnTextChanged(pp.inp) end
+  check(pp.data and pp.prev:GetText():find("Raids"), "r57: pasting shows a preview")
+  pp.inp:SetText("junk"); if pp.inp.__scripts and pp.inp.__scripts.OnTextChanged then pp.inp.__scripts.OnTextChanged(pp.inp) end
+  check(not pp.data and pp.prev:GetText():find("Can't use"), "r57: a bad paste says why")
+
+  -- tank steps
+  local RL = S.HARL
+  local c = S.db.global.healAssist.classes.SHAMAN
+  c.spells.HW = { th = { 0, 30, 60 }, below = "low" }
+  check(not RL.has("HW"), "r57: no tank steps at first")
+  RL.view = "tank"
+  S.HealAssistSetStep("HW", 2, 10)
+  check(c.spells.HW.tank and c.spells.HW.tank.th[2] == 10 and c.spells.HW.th[2] == 30, "r57: a change in the Tanks view makes the tank's own copy, Everyone's stays")
+  check(c.spells.HW.tank.th[3] == 60, "r57: the copy starts as Everyone's")
+  check(S.HealAssistPickRank("HW", 15) == 2, "r57: Tanks view: 15% missing -> rank 2 on a tank")
+  RL.view = false
+  check(S.HealAssistPickRank("HW", 15) == 1 and RL.ctx == nil, "r57: Everyone: 15% -> rank 1")
+  S.HealAssistToggleRank("HW", 2)
+  check((c.spells.HW.off or {})[2] and not c.spells.HW.tank.off[2], "r57: Everyone's switches are their own")
+  S.HealAssistToggleRank("HW", 2)
+  -- a tank's frame
+  local tb, other = header.__kids[1], header.__kids[2]
+  local keepU1, keepU2 = tb.__attr.unit, other.__attr.unit
+  tb.__attr.unit, other.__attr.unit = "party1", "party2"
+  local roles = { party1 = "TANK" }
+  local oldRoles = UnitGroupRolesAssigned
+  UnitGroupRolesAssigned = function(u) return roles[u] or "NONE" end
+  fire("PLAYER_REGEN_ENABLED")
+  check(tb.haTank, "r57: the tank role makes a tank's frame")
+  -- a plain click on a tank uses the tank's ranks in use (Everyone has rank 3 off, the tank uses it)
+  local keepB1 = c.binds["|1"]
+  c.binds["|1"] = { kind = "max", key = "HW" }
+  RL.view = "tank"; S.HealAssistSetStep("HW", 3, 60); RL.view = false
+  local R3 = S.HealAssistRanksForTest("HW")
+  local topAll = R3[#R3]
+  c.spells.HW.off = { [topAll] = true }
+  S.HealAssistToggleRank("HW", 1); S.HealAssistToggleRank("HW", 1)        -- (rebuilds the rank cache)
+  fire("PLAYER_REGEN_ENABLED")
+  local tSpell, oSpell = tb.__attr.spell1, other.__attr.spell1
+  check(tSpell ~= nil and oSpell ~= nil and tSpell ~= oSpell, "r57: max rank: the tank's top rank on the tank, Everyone's on others (" .. tostring(tSpell) .. " / " .. tostring(oSpell) .. ")")
+  c.spells.HW.off = nil; S.HealAssistToggleRank("HW", 1); S.HealAssistToggleRank("HW", 1)
+  RL.reset("HW"); c.binds["|1"] = keepB1
+  check(not other.haTank and RL.ctx == nil, "r57: others aren't (and the steps go back after each frame)")
+  local tz, oz = tb.haZonePre, other.haZonePre
+  check(tz and tz:find("|true$") and oz and not oz:find("|true$"), "r57: the tank's rank areas use the tank's steps")
+  -- blue marks on a tank's frame that uses tank steps
+  RL.view = "tank"; S.HealAssistSetStep("HW", 2, 10); RL.view = false
+  local function marksBlue(b)
+    local rec = function(self, r, g, bl) self.__color = { r, g, bl } end
+    for _, m in ipairs(b.marks or {}) do m.SetColorTexture = rec end
+    local mk = b.over.CreateTexture
+    b.over.CreateTexture = function(...) local tx = mk(...); tx.SetColorTexture = rec; return tx end
+    b.haMarkSig = nil
+    local wasShown = b.__shown; b.__shown = true
+    fire("PLAYER_REGEN_ENABLED"); S.HealAssistTick()
+    b.__shown = wasShown
+    local any, blue = false, true
+    for _, m in ipairs(b.marks or {}) do if m.__shown and m.__color then any = true; if m.__color[3] ~= 1 then blue = false end end end
+    return any and blue
+  end
+  check(marksBlue(tb), "r57: blue rank marks on a tank's frame with tank steps")
+  check(not marksBlue(other), "r57: black on the others")
+  roles.party1 = "NONE"
+  local tankName = UnitName("party1")
+  RL.mark(tankName:upper(), true)
+  fire("PLAYER_REGEN_ENABLED")
+  check(tb.haTank and S.db.global.healAssist.tanks[tankName:lower()], "r57: a name on your list is a tank (any letter case)")
+  RL.mark(tankName, false)
+  fire("PLAYER_REGEN_ENABLED")
+  check(not tb.haTank, "r57: off the list: not a tank")
+  check(RL.key("Grumba-Spiritbane") == "grumba" and RL.key("|cffGrumba") == nil and RL.key("  ") == nil, "r57: names: no realm, lower case, no colour codes")
+  RL.reset("HW")
+  check(not RL.has("HW"), "r57: tank steps dropped")
+  UnitGroupRolesAssigned = oldRoles
+  tb.__attr.unit, other.__attr.unit = keepU1, keepU2
+  fire("PLAYER_REGEN_ENABLED")
+
+  -- cure buttons on EllesmereUI's frames
+  local LK = S.db.global.healAssist.look
+  _G.ClickCastFrames = nil
+  local hdr = newFrame("Frame", "EUIHeader57", UIParent); hdr.__attr.showRaid = true
+  local ef = newFrame("Button", "EUIRaidFrame57", hdr); ef.__attr.unit = "party2"; ef.__attr.type1 = "target"
+  ef.Health = newFrame("StatusBar", nil, ef); ef.Health.__w = 90; ef.Health.__h = 30
+  ef.__w, ef.__h = 92, 36
+  ClickCastFrames = {}; ClickCastFrames[ef] = true
+  check(S.HAX.set(true), "r57: EllesmereUI mode on")
+  local d = ef.haDispel and ef.haDispel[1]
+  check(d and d:GetParent() == ef and d.__attr.unit == nil and d.__attr["useparent-unit"] == true and d.__attr.type1 == "spell", "r57: a cure button on their frame, following its person")
+  check(d and d.__shown and d.icon.__shown ~= false, "r57: beside it, with its icon")
+  LK.euiCure = "edge"; S.HealAssistRefreshAll()
+  check(d.haEdgeMode and d.icon.__shown == false and d.__w <= 18, "r57: in the bar's edge: a strip without icon (" .. tostring(d.__w) .. " wide)")
+  LK.euiCure = "off"; S.HealAssistRefreshAll()
+  check(not d.__shown, "r57: off: no buttons on their frames")
+  LK.euiCure = "beside"; S.HealAssistRefreshAll()
+  check(d.__shown and not d.haEdgeMode, "r57: beside again")
+  -- their frame of a tank: marks drawn with the tank's steps (not the Ranks tab's view)
+  local nm2 = UnitName("party2")
+  RL.mark(nm2, true)
+  RL.view = "tank"; S.HealAssistSetStep("HW", 2, 10)
+  RL.view = false
+  S.HealAssistRefreshAll()
+  check(ef.haTank, "r57: a tank on their frame")
+  RL.view = "tank"; RL.mark(nm2, false); S.HealAssistRefreshAll(); RL.view = false
+  check(not ef.haTank and S.HARL.ctx == nil, "r57: not a tank any more (the Tanks view open doesn't make it one)")
+  RL.reset("HW")
+  -- a profile with EllesmereUI off switches it off
+  local pEui = P.new("NoEUI", h.profLoaded); h.profiles[pEui].look.eui = false
+  P.use(pEui)
+  check(not S.HAX.installed and not d.__shown, "r57: switching to a profile with EllesmereUI off takes HealAssist off their frames")
+  P.use("Raids")
+  check(S.HAX.installed and LK.eui, "r57: and back on with a profile that has it on")
+  P.delete(pEui)
+  S.HAX.set(false)
+  check(not d.__shown, "r57: EllesmereUI mode off: our cure buttons go")
+  _G.ClickCastFrames = nil
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

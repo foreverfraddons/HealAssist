@@ -33,6 +33,9 @@ HealBot-style healing frames for **World of Warcraft: Forever**, with click cast
   - `/healassist news` shows What's new; `/healassist newsoff` stops it opening by itself after updates.
 - **Edit the look** (`/healassist edit`): click any part of the frames in a big preview and move, size, fade, hide or colour it, or show it only in or out of a fight.
 - **Round corners** for the frames, bars and icons (0-12); when CollectiveUI sets one roundness for all its addons, that one is used.
+- **Profiles**: save whole setups, switch between them by hand or by group size (solo / party, raid up to 10, 20 or 40), and share one as a text string (export, import with a preview).
+- **Tank steps**: tanks get their own rank steps (tank role, the raid's Main Tank, or names on your list); their rank marks show blue.
+- **Cure buttons on EllesmereUI's frames** (with their frames in use): beside them, or as a strip in the bar's edge.
 - Settings are saved in `HealAssistDB` and kept per class.
 
 ## What's new and the new-version notice

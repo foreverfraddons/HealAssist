@@ -12,6 +12,9 @@ S.Changelog = {
       "Out of range or out of line of sight: HealAssist's frames fade and show OOR or LOS in red in the middle, so you know which it is. Line of sight shows for a few seconds after a heal you click fails with \"not in line of sight\" (the game doesn't tell addons otherwise). Frames tab: \"Red OOR / LOS text in the middle\".",
       "Edit the look (Frames tab or /healassist edit): click any part of the frames in a big preview - name, health text, role icon, timers, debuff icons, cure buttons, OOR / LOS and more - then drag it, size it, fade it, hide it, colour it or show it only in or out of a fight.",
       "Round corners for the frames, bars and icons: Frames tab, Corner roundness (0-12, 5 to start). When CollectiveUI sets one roundness for all its addons, that one is used.",
+      "Profiles (new Profiles tab): save whole setups, switch between them, let them switch by themselves with the group size (solo or party, raid up to 10, 20 or 40), and share one as a text string - export what you choose, import with a preview of what it holds.",
+      "Tank steps: tanks can get their own rank steps (Ranks tab, \"Steps for: Tanks\"), used on the frames of tanks - their tank role, the raid's Main Tank, or names on your list (also \"treat as tank\" in the right-click menu). Their rank marks show blue.",
+      "Cure buttons on EllesmereUI's frames (with \"Use on EllesmereUI's frames\" on): beside their frames, or as a strip at the right end of their health bar that lights up in the debuff's colour (Auras tab, \"On EllesmereUI\"). They follow the person when EllesmereUI moves people around.",
     },
     fixed = {
       "Group frames after the first one stayed white with no name (and test mode broke) - fixed. A frame that can't be drawn no longer stops the others.",
