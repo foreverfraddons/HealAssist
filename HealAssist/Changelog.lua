@@ -7,7 +7,8 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next",
+  { v = "next" },
+  { v = "1.1.2",
     added = {
       "HealAssist is in the game's addons menu next to the minimap: left click opens the settings, right click turns test mode on or off.",
       "Binding Heal is built in for priests (it shows once you know it).",
