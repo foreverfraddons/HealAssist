@@ -12,7 +12,7 @@ S.Changelog = {
       "HealAssist is in the game's addons menu next to the minimap: left click opens the settings, right click turns test mode on or off.",
       "Binding Heal is built in for priests (it shows once you know it).",
       "/healassist tanks shows who counts as a tank in your group, and why.",
-      "Hover keys work on party frames too (not only in a raid): point at someone and press a key to heal them. With the game's Press and Hold Casting turned on, holding the key keeps casting. Find them on the Raid page, or with \"Hover keys...\" on the Clicks page.",
+      "Hover keys work on party frames too (not only in a raid): point at someone and press a key to heal them. Find them on the Raid page, or with \"Hover keys...\" on the Clicks page.",
       "Hover keys can cast \"Where you point\": the rank for the spot of the bar under your mouse, just like \"rank by where you click\".",
     },
     changed = {

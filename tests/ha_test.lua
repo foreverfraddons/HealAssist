@@ -245,9 +245,9 @@ local UI = { ICON = setmetatable({}, { __index = function(_, k) return "i_" .. k
 function UI:Theme() return { gold = { 1, 0.8, 0.2 }, text = { 1, 1, 1 }, muted = { 0.5, 0.5, 0.5 } } end
 function UI:Text(parent, text) local fs = parent:CreateFontString(); fs.__font = true; fs.__text = text or ""; return fs end
 function UI:Window(name) local w = newFrame("Frame", name); w.__shown = false; return w end
-function UI:Button(parent, text, w, h, onClick) local b = newFrame("Button", nil, parent); b.click = onClick; b.label = b:CreateFontString(); b.label.__font = true; b.label.__text = text or ""; return b end
+function UI:Button(parent, text, w, h, onClick, tip) local b = newFrame("Button", nil, parent); b.click = onClick; b.tip = tip; b.label = b:CreateFontString(); b.label.__font = true; b.label.__text = text or ""; return b end
 function UI:PrimaryButton(parent, text, w, h, onClick) local b = newFrame("Button"); b.click = onClick; return b end
-function UI:Check(parent, label, checked, onChange) local c = newFrame("CheckButton", nil, parent); c.change = onChange; c.__checked = checked; c.label = c:CreateFontString(); c.label.__font=true; c.label.__text = label or ""; return c end
+function UI:Check(parent, label, checked, onChange, tip) local c = newFrame("CheckButton", nil, parent); c.change = onChange; c.tip = tip; c.__checked = checked; c.label = c:CreateFontString(); c.label.__font=true; c.label.__text = label or ""; return c end
 function UI:Slider(parent, w, label, lo, hi, step, value, onChange)
   local s = newFrame("Slider", nil, parent); s.v = value; s.change = onChange; s.label = s:CreateFontString(); s.label.__font=true; s.label.__text = label or ""
   function s:SetValue(v) self.v = v end
@@ -272,7 +272,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 69, "revision line registered")
+check(S.rev == 70, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2329,7 +2329,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 69, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 70, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -3493,7 +3493,7 @@ do
   ap:Refresh()
   check(not finds("Weakened Soul"), "r66: (not shown to a shaman)")
 end
--- r69 (user: holding a hover key keeps casting with Blizzard's Press and Hold Casting; "build it for both raid and
+-- r69 (user: hover keys in a party (r70: holding one casts once - only the game's own action bar keys repeat); "build it for both raid and
 -- party"): hover keys on party frames, and a "where you point" rank that follows the rank zone under the mouse
 do
   local RAID = S.HealAssistRaid
@@ -3591,6 +3591,13 @@ do
   for _, o in ipairs(type(rp.keyRows[1].rank.options) == "table" and rp.keyRows[1].rank.options or {}) do if o.value == "point" then hasPoint = true end end
   check(hasPoint, "r69: \"Where you point\" is in the key rank list")
   check(rp.c_keys and rp.c_keys.label:GetText():find("party and raid", 1, true), "r69: the keys say they work in a party too")
+  -- r70 (in-game test: holding a hover key casts once): no text promises a repeat
+  local promise = false
+  for _, t in ipairs({ type(rp.c_keys.tip) == "table" and table.concat(rp.c_keys.tip, " ") or tostring(rp.c_keys.tip or ""), tostring(win.pages[1].hoverKeys and win.pages[1].hoverKeys.tip or "") }) do
+    if t:lower():find("keeps casting", 1, true) or t:lower():find("to keep casting", 1, true) then promise = true end
+  end
+  check(type(rp.c_keys.tip) == "table" and win.pages[1].hoverKeys.tip ~= nil, "r70: (the tooltips are there to check)")
+  check(not promise, "r70: no tooltip promises that holding a key keeps casting")
   local cp = win.pages[1]
   check(cp.hoverKeys and pcall(cp.hoverKeys:GetScript("OnClick") or function() end, cp.hoverKeys), "r69: the Clicks page's Hover keys button opens the Raid page")
   -- an older saved key row keeps working

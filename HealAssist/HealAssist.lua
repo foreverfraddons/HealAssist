@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 69
+local REV = 70
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -2131,8 +2131,9 @@ function RAID.name(nm)
   nameCache[nm] = hit
   return hit
 end
--- r69 (user: hold-to-cast with Blizzard's "Press and Hold Casting" works on the hover keys; "build it for both
--- raid and party"): hover keys on HealAssist's own frames in a party too, not only on raid frames
+-- r69 (user: "build it for both raid and party"): hover keys on HealAssist's own frames in a party too, not only on
+-- raid frames. r70: tested in game - holding a hover key casts ONCE (Blizzard's Press and Hold Casting repeats only
+-- its own action bar buttons), so nothing here promises a repeat
 function RAID.keysOn(b)
   return (RAID.cfg().keys and b and not b.haForeign and not b.haPreview and not b.fakeIndex) and true or false
 end
@@ -6555,7 +6556,7 @@ local function buildClicks(p)
   local hk = UI:Button(p, "Hover keys...", 110, 22, function()
     local rp = win and win.pages and win.pages[5]
     if rp and rp.c_keys and S.HealAssistSearchGo then S.HealAssistSearchGo({ tab = 5, obj = rp.c_keys.label or rp.c_keys }) end
-  end, "Keys that cast on the frame under the mouse, in a party and in a raid (Raid page). Hold a key to keep casting with the game's Press and Hold Casting.")
+  end, "Keys that cast on the frame under the mouse, in a party and in a raid (Raid page).")
   hk:SetPoint("BOTTOMLEFT", 168, 14)
   p.hoverKeys = hk
   local def = UI:Button(p, "Default clicks", 120, 22, function()
@@ -7352,7 +7353,7 @@ local function buildRaid(p)
     p.tiers[t] = dd; y = y - 30
   end
   -- 2) hover keys
-  check("2) Hover + key: point at a frame and press a key (party and raid)", "keys", { "While the mouse is over a frame, these keys cast on that person (also in combat), on party and raid frames. Your normal key bindings come back when the mouse leaves.", "Hold a key to keep casting: turn on Press and Hold Casting in the game's Options > Accessibility.", "\"Where you point\" casts the rank for the spot of the bar under the mouse, like \"rank by where you click\"." })
+  check("2) Hover + key: point at a frame and press a key (party and raid)", "keys", { "While the mouse is over a frame, these keys cast on that person (also in combat), on party and raid frames. Your normal key bindings come back when the mouse leaves.", "One press, one cast: the game's Press and Hold Casting only repeats its own action bar keys.", "\"Where you point\" casts the rank for the spot of the bar under the mouse, like \"rank by where you click\"." })
   local spellOpts = function()
     local out = { { value = "main", text = "Main heal" } }
     if RAID.groupKey() then out[#out + 1] = { value = "group", text = "Group heal" } end

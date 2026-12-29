@@ -12,7 +12,7 @@ HealBot-style healing frames for **World of Warcraft: Forever**, with click cast
 - **Questicus' look:** every window is drawn like Questicus' (sections down the left, its buttons, ticks, sliders and dropdowns); with Questicus installed it uses Questicus' colours, corners and font.
 - **Rank zones:** the health bar is split into click areas, and each area casts its rank. This works in combat. WoW Forever hides health from addons, so nothing guesses the rank from health - the rank comes from where you click.
 - **Rank ladder:** Shift and Ctrl + left click are set to two ranks, and plain left click casts the rank by where you click on the bar. Letter badges on raid frames show which click fits the health you see.
-- **Hover keys:** point at a party or raid frame and press a key to cast on that person (Raid page, or "Hover keys..." on the Clicks page). A key can cast a fixed rank or the rank for the spot of the bar you point at. With the game's Press and Hold Casting on, holding the key keeps casting.
+- **Hover keys:** point at a party or raid frame and press a key to cast on that person (Raid page, or "Hover keys..." on the Clicks page). A key can cast a fixed rank or the rank for the spot of the bar you point at. (One press, one cast: WoW's Press and Hold Casting only repeats its own action bar keys.)
 - **Group heals:** Chain Heal, Prayer of Healing and Wild Growth can go on any click.
 - **Cure buttons:** there is one button per cure your class knows, stacked beside each bar.
 - **Debuff colours:** the bar takes the debuff's colour, the type is written on it, and the cure button that fits lights up. The game draws these through its aura containers, so they work in combat.
