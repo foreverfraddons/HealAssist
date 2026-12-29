@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 67
+local REV = 68
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -6485,7 +6485,8 @@ local function buildClicks(p)
     { value = "low", text = "Rank 1" } }, CL().combat, function(v) CL().combat = v; refreshAll() end)
   p.combat:SetPoint("TOPLEFT", 250, yb)
   UI:Tip(p.combat, "Outside the bar areas", { "What a \"rank by where you click\" click casts when it doesn't land on the health bar's rank areas (the name, the edges), or when the areas are off." })
-  p.zones = UI:Check(p, "Rank zones on the health bar", L().zones, function(v) L().zones = v; refreshAll() end,
+  -- r68: shorter label (the old one ran past the window's edge)
+  p.zones = UI:Check(p, "Rank zones on the bar", L().zones, function(v) L().zones = v; refreshAll() end,
     { "Click where the green bar ends: each part of the bar casts the rank for that health - also in combat.", "Shift / Ctrl / Alt clicks and right clicks still do what you set here (Alt + left click always targets)." })
   p.zones:SetPoint("LEFT", p.combat, "RIGHT", 12, 0)
   yb = yb - 30

@@ -29,7 +29,7 @@ S.Changelog = {
       "The \"new version is out\" reminder now needs two different players to report a version, so one wrong message can't make it show at every login.",
       "The rank ladder's tooltip no longer says a plain left click casts your top rank in a fight.",
       "Look editor: picking another group size updates the preview at once, colour changes reach your frames once you stop picking (as the sliders do), and the colour picker closes with the editor.",
-      "Settings: the Profiles list always shows the profile in use, the search highlight goes round the whole setting and its list closes when you move away, a click with no spell says \"Pick a spell\", the Auras page counts the frames really shown, menus widen for long names, and shared profile strings say which HealAssist version made them.",
+      "Settings: the Profiles list always shows the profile in use, the search highlight goes round the whole setting and its list closes when you move away, a click with no spell says \"Pick a spell\", the Auras page counts the frames really shown, menus widen for long names, shared profile strings say which HealAssist version made them, and the Clicks page's \"Rank zones\" tick box no longer runs past the window's edge.",
       "Heal-over-time timers could stay missing after a /reload inside a dungeon - they show again.",
       "A shared profile string with odd values (a frame size of 0, a broken hover-key list) can no longer break your frames or the settings window; if one settings page can't be built, the others still open.",
       "When your own copy of a spell becomes built in, or you remove one of your spells, the raid hover keys on it follow (they kept the old spell's code).",

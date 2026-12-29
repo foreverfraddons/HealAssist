@@ -272,7 +272,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 67, "revision line registered")
+check(S.rev == 68, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -1311,6 +1311,19 @@ do
   fire("PLAYER_REGEN_ENABLED")
   check(S.db.global.healAssist.classes.SHAMAN.binds["alt|1"].kind == "target", "r45: class defaults bind alt-left to target")
   local cp = win.pages[1]
+  -- r68 (user screenshot: the tick box ran past the window): label short enough to end inside the 600 page
+  check(cp.zones and cp.zones.label and cp.zones.label:GetText() == "Rank zones on the bar", "r68: the rank zones tick box has its short label")
+  do   -- the mock tick box keeps what build() passed: the saved value and the change handler
+    local was = S.db.global.healAssist.look.zones
+    check(cp.zones.__checked == was, "r68: the tick box is built with the saved setting")
+    check(type(cp.zones.change) == "function", "r68: the tick box has its change handler")
+    if type(cp.zones.change) == "function" then
+      cp.zones.change(not was)
+      check(S.db.global.healAssist.look.zones == (not was), "r68: changing it saves the setting")
+      cp.zones.change(was)
+      check(S.db.global.healAssist.look.zones == was, "r68: and back")
+    end
+  end
   local row
   for _, r in ipairs(cp.rows) do if r.key == "alt|1" then row = r end end
   check(row and row.fixed ~= nil and not row.kind.__shown, "r45: Clicks tab shows alt-left as a fixed Target row")
@@ -2316,7 +2329,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 67, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 68, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
