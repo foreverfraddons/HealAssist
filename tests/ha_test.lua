@@ -272,7 +272,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 68, "revision line registered")
+check(S.rev == 69, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2329,7 +2329,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 68, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 69, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -3492,6 +3492,113 @@ do
   UnitClass = realClass
   ap:Refresh()
   check(not finds("Weakened Soul"), "r66: (not shown to a shaman)")
+end
+-- r69 (user: holding a hover key keeps casting with Blizzard's Press and Hold Casting; "build it for both raid and
+-- party"): hover keys on party frames, and a "where you point" rank that follows the rank zone under the mouse
+do
+  local RAID = S.HealAssistRaid
+  local r = RAID.cfg()
+  local keepRaid, keepWhen, keepKeys, keepMag = IsInRaid, r.when, r.keys, r.mag
+  local keepRows = {}
+  for i = 1, 5 do local x = r.keyList[i]; keepRows[i] = { key = x.key, spell = x.spell, rank = x.rank } end
+  inCombat = false; secretMode = false
+  IsInRaid = function() return false end
+  r.when, r.keys, r.mag = "raid", true, false
+  r.keyList[1] = { key = "1", spell = "main", rank = "top" }
+  r.keyList[2] = { key = "2", spell = "main", rank = "tier1" }
+  S.db.global.healAssist.look.zones = true
+  fire("GROUP_ROSTER_UPDATE"); S.HealAssistLayout(); fire("PLAYER_REGEN_ENABLED")
+  local pb = kid("party1")
+  check(not RAID.on() and not RAID.frame(pb), "r69: in a party (raid mode off)")
+  check(pb.__attr["ha-key1"] == "1" and pb.__attr["type-hakey1"] == "spell" and pb.__attr["spell-hakey1"] ~= nil, "r69: party frames get the hover keys (" .. tostring(pb.__attr["spell-hakey1"]) .. ")")
+  r.keys = false; fire("PLAYER_REGEN_ENABLED")
+  check(pb.__attr["ha-key1"] == nil, "r69: keys off: no hover keys on party frames")
+  r.keys = true
+  -- "where you point"
+  r.keyList[1].rank = "point"; fire("PLAYER_REGEN_ENABLED")
+  local main = S.db.global.healAssist.classes.SHAMAN.binds["|1"]
+  local fb = select(2, S.HealAssistResolve({ kind = "smart", key = main and main.key }, "party1"))
+  check(RAID.keyBind(r.keyList[1]).point and pb.__attr["spell-hakey1"] == fb, "r69: over the frame itself a pointing key casts the fallback rank (" .. tostring(pb.__attr["spell-hakey1"]) .. ")")
+  local zs, same, ranked, nothing, notPt = 0, true, 0, 0, true
+  for _, z in ipairs(pb.haZones or {}) do if z.__shown then
+    zs = zs + 1
+    if z.__attr["ha-pt1"] ~= true then same = false end
+    if z.__attr["spell-hakey1"] ~= z.__attr["spell1"] or z.__attr["type-hakey1"] ~= z.__attr["type1"] then same = false end
+    if z.__attr["type-hakey1"] == "spell" then ranked = ranked + 1 elseif z.__attr["type-hakey1"] == "none" then nothing = nothing + 1 end
+    if z.__attr["ha-pt2"] ~= nil or z.__attr["type-hakey2"] ~= nil then notPt = false end
+  end end
+  check(zs >= 2 and same, "r69: each party zone holds key 1 at its own rank, the same as its plain left click (" .. zs .. " zones)")
+  check(ranked >= 2, "r69: different zones, different ranks (" .. ranked .. " ranked, " .. nothing .. " cast nothing)")
+  check(notPt, "r69: a key with a fixed rank stays on the frame (no zone copy)")
+  -- the hover snippet: a pointing key over a zone clicks the zone, the others click the frame
+  local binds = {}
+  local function run(fr, script)
+    local env = setmetatable({ owner = fr.__owner or _G.CC_HealAssistSecure, self = fr }, { __index = _G })
+    local fn = loadIn(fr.__wraps[script], script, env)
+    local ok, err = xpcall(fn, debug.traceback); if not ok then print(err) end
+    return ok
+  end
+  local z1
+  for _, z in ipairs(pb.haZones) do if z.__shown and z.__attr["type-hakey1"] == "spell" then z1 = z; break end end
+  z1.SetBindingClick = function(self, pri, key, name, btn) binds[key] = { name, btn } end
+  check(run(z1, "OnEnter") and binds["1"] and binds["1"][1] == z1:GetName() and binds["1"][2] == "hakey1", "r69: over a zone the pointing key clicks the zone (" .. tostring(binds["1"] and binds["1"][1]) .. ")")
+  check(binds["2"] and binds["2"][1] == pb:GetName(), "r69: ... and a fixed-rank key still clicks the frame")
+  for k in pairs(binds) do binds[k] = nil end
+  pb.SetBindingClick = z1.SetBindingClick
+  run(pb, "OnEnter")
+  check(binds["1"] and binds["1"][1] == pb:GetName(), "r69: over the frame (not a zone) the pointing key clicks the frame")
+  for k in pairs(binds) do binds[k] = nil end
+  -- a dead person: the pointing key on a zone revives (the snippet swaps the zone's own key click)
+  local RES = pb.__attr["ha-res"]
+  local LKr = S.db.global.healAssist.look
+  local keepDR = LKr.deadRes
+  LKr.deadRes = true; S.HAResCache = { by = LKr.castBy, v = 20610, rank = 3 }; fire("PLAYER_REGEN_ENABLED")
+  RES = pb.__attr["ha-res"]
+  check(RES == 20610, "r69: (revive known for the next checks)")
+  if RES and z1.__clicks then
+    local keepParse = SecureCmdOptionParse
+    local dead = true
+    SecureCmdOptionParse = function(txt) local u = txt:match("^%[@([^,]+),dead%]"); return (u == "party1" and dead) and "1" or "0" end
+    local before = z1.__attr["spell-hakey1"]
+    z1.GetParent = function() return pb end
+    click(z1, "hakey1")
+    check(z1.__attr["spell-hakey1"] == RES, "r69: the pointing key over a zone of a dead person = revive")
+    dead = false
+    click(z1, "hakey1")
+    check(z1.__attr["spell-hakey1"] == before, "r69: alive again -> the zone's rank is back")
+    SecureCmdOptionParse = keepParse
+  end
+  LKr.deadRes = keepDR; S.HAResCache = nil; fire("PLAYER_REGEN_ENABLED")
+  -- rank zones off: the pointing key is just the fallback on the frame, no zone holds it
+  S.db.global.healAssist.look.zones = false; fire("PLAYER_REGEN_ENABLED")
+  local anyShown = false
+  for _, z in ipairs(pb.haZones or {}) do if z.__shown then anyShown = true end end
+  check(not anyShown and pb.__attr["spell-hakey1"] == fb, "r69: zones off: the pointing key casts the fallback rank")
+  S.db.global.healAssist.look.zones = true; fire("PLAYER_REGEN_ENABLED")
+  -- in a raid: the tier zones hold it
+  IsInRaid = function() return true end
+  fire("GROUP_ROSTER_UPDATE"); S.HealAssistLayout(); fire("PLAYER_REGEN_ENABLED")
+  local rb = kid("party1")
+  local tz, tsame = 0, true
+  for _, z in ipairs(rb.haZones or {}) do if z.__shown then
+    tz = tz + 1
+    if z.__attr["ha-pt1"] ~= true or z.__attr["spell-hakey1"] ~= z.__attr["spell1"] then tsame = false end
+  end end
+  check(RAID.frame(rb) and tz == 3 and tsame, "r69: raid: the three tier zones hold the pointing key at their rank (" .. tz .. ")")
+  -- settings: the rank list has it, the Clicks page has a way to the keys
+  local rp = win.pages[5]
+  local hasPoint = false
+  for _, o in ipairs(type(rp.keyRows[1].rank.options) == "table" and rp.keyRows[1].rank.options or {}) do if o.value == "point" then hasPoint = true end end
+  check(hasPoint, "r69: \"Where you point\" is in the key rank list")
+  check(rp.c_keys and rp.c_keys.label:GetText():find("party and raid", 1, true), "r69: the keys say they work in a party too")
+  local cp = win.pages[1]
+  check(cp.hoverKeys and pcall(cp.hoverKeys:GetScript("OnClick") or function() end, cp.hoverKeys), "r69: the Clicks page's Hover keys button opens the Raid page")
+  -- an older saved key row keeps working
+  check(RAID.keyBind({ key = "3", spell = "main", rank = "tier3" }).kind == "rank", "r69: tier keys unchanged")
+  -- restore
+  IsInRaid = keepRaid; r.when, r.keys, r.mag = keepWhen, keepKeys, keepMag
+  for i = 1, 5 do r.keyList[i] = keepRows[i] end
+  fire("GROUP_ROSTER_UPDATE"); S.HealAssistLayout(); fire("PLAYER_REGEN_ENABLED")
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

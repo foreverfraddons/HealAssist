@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 68
+local REV = 69
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -2084,7 +2084,7 @@ function RAID.tierRanks(key)
 end
 function RAID.groupKey() local k = GROUPKEY[myClass()]; return k and SPELLS[k] and k or nil end
 -- a hover-key row { key, spell = "main" | "group" | <spell key> | "cure:<name>" | "target" | "none",
--- rank = "top" | "tier1..3" | number } -> a normal click binding (an old "smart" = top)
+-- rank = "top" | "tier1..3" | "point" | number } -> a normal click binding (an old "smart" = top)
 function RAID.keyBind(row)
   if type(row) ~= "table" then return nil end
   local sp = row.spell
@@ -2096,6 +2096,9 @@ function RAID.keyBind(row)
   if not key or not SPELLS[key] then return { kind = "none" } end
   local rk = row.rank
   if rk == "top" or rk == "smart" then return { kind = "max", key = key } end
+  -- r69: "where you point" = rank by where the mouse is on the bar, like a "rank by where you click" click:
+  -- over a rank zone the zone's rank (the zone owns the key then), elsewhere the fallback rank
+  if rk == "point" then return { kind = "smart", key = key, point = true } end
   local tn = type(rk) == "string" and tonumber(rk:match("^tier(%d)$"))
   if tn then
     local tr = RAID.tierRanks(key)
@@ -2128,15 +2131,30 @@ function RAID.name(nm)
   nameCache[nm] = hit
   return hit
 end
+-- r69 (user: hold-to-cast with Blizzard's "Press and Hold Casting" works on the hover keys; "build it for both
+-- raid and party"): hover keys on HealAssist's own frames in a party too, not only on raid frames
+function RAID.keysOn(b)
+  return (RAID.cfg().keys and b and not b.haForeign and not b.haPreview and not b.fakeIndex) and true or false
+end
+-- a hover key row's name, or nil (empty / switched off)
+function RAID.keyName(row)
+  return type(row) == "table" and type(row.key) == "string" and S.Trim(row.key) ~= "" and S.Trim(row.key):upper() or nil
+end
+-- what the zones depend on from the key rows (their signature)
+function RAID.keySig()
+  local r, t = RAID.cfg(), {}
+  for i = 1, 5 do local row = r.keyList[i] or {}; t[i] = tostring(row.key) .. "/" .. tostring(row.spell) .. "/" .. tostring(row.rank) end
+  return (r.keys and "K" or "k") .. table.concat(t, ";")
+end
 -- hover keys: which key casts what on this frame (out of combat; zones and the magnifier copy it)
 function RAID.keyAttrs(b, u, forCombat)
   -- r66: over the magnifier the keys click the frame it shows (ENTER binds that one): nothing to write on it
   if b.haMag then return end
   local r = RAID.cfg()
-  local on = r.keys and RAID.frame(b) and true or false
+  local on = RAID.keysOn(b)
   for i = 1, 5 do
     local row = r.keyList[i]
-    local kname = on and type(row) == "table" and type(row.key) == "string" and S.Trim(row.key) ~= "" and S.Trim(row.key):upper() or nil
+    local kname = on and RAID.keyName(row) or nil
     local kb = kname and RAID.keyBind(row)
     if kb and kb.kind == "none" then kname, kb = nil, nil end     -- nothing to cast: leave the key alone
     setAttr(b, "ha-key" .. i, kname)
@@ -2163,7 +2181,14 @@ local ENTER = [=[
   if nm and kf then
     for i = 1, 5 do
       local k = kf:GetAttribute("ha-key" .. i)
-      if k then self:SetBindingClick(true, k, nm, "hakey" .. i) end
+      if k then
+        -- r69: a "where you point" key over a rank zone clicks the zone (it holds that zone's rank)
+        if self:GetAttribute("ha-zone") and self:GetAttribute("ha-pt" .. i) and self:GetName() then
+          self:SetBindingClick(true, k, self:GetName(), "hakey" .. i)
+        else
+          self:SetBindingClick(true, k, nm, "hakey" .. i)
+        end
+      end
     end
   end
   local mag = owner:GetFrameRef("ha-mag")
@@ -2620,7 +2645,7 @@ function S.HealAssistZones(b)
   -- update (3 times a second per frame); a click you edit shows within a second (the time check)
   local pre = tostring(key) .. "|" .. (key and rwEntry(key).curves or "") .. "|" .. tostring(b:GetAttribute("unit")) .. "|"
     .. floor((b:GetWidth() or 0) + 0.5) .. "x" .. floor((b:GetHeight() or 0) + 0.5) .. "|" .. tostring(l.zones)
-    .. "|" .. (raidOn and ("R" .. (tierR and table.concat(tierR, ",") or "-")) or "N") .. "|" .. tostring(b:GetAttribute("ha-key1")) .. tostring(rc.keys)
+    .. "|" .. (raidOn and ("R" .. (tierR and table.concat(tierR, ",") or "-")) or "N") .. "|" .. tostring(b:GetAttribute("ha-key1")) .. RAID.keySig()
     .. "|" .. tostring(b.haTank)
   local nowT = GetTime()
   if b.haZonePre == pre and nowT - (b.haZoneAt or 0) < 1 then return end
@@ -2696,6 +2721,25 @@ function S.HealAssistZones(b)
         setAttr(z, pre .. "spell" .. btn, spell)
         setAttr(z, pre .. "macrotext" .. btn, typ == "macro" and b:GetAttribute(pre .. "macrotext" .. btn) or nil)   -- r50: target / menu proxy
       end
+    end
+    -- r69: hover keys set to "where you point": over this zone the key casts the zone's rank (the zone owns the
+    -- key then, see ENTER). Over the magnifier the keys belong to the frame it shows (its keys are read there).
+    local kon = b.haMag or RAID.keysOn(b)
+    for k = 1, 5 do
+      local row = rc.keyList[k]
+      local kb = kon and RAID.keyName(row) and RAID.keyBind(row) or nil
+      local pt, typ, spell = nil, nil, nil
+      if kb and kb.point and kb.key and knownKey(kb.key) then
+        local r
+        if kb.key == key then r = zd.r
+        elseif zd.r then r = pickRank(kb.key, miss) end
+        pt = true
+        if r then typ, spell = "spell", castValue(kb.key, r) else typ = "none" end
+      end
+      setAttr(z, "ha-pt" .. k, pt)
+      setAttr(z, "type-hakey" .. k, typ)
+      setAttr(z, "spell-hakey" .. k, spell)
+      setAttr(z, "macrotext-hakey" .. k, nil)
     end
   end
 end
@@ -6507,6 +6551,13 @@ local function buildClicks(p)
     { "Add any spell that isn't in the menus (any class) - by name, spell ID or dragged from your spellbook.", "It then shows in every spell menu here, with its ranks. Also at the bottom of each spell menu." })
   cus:SetPoint("BOTTOMLEFT", 14, 14)
   p.addSpell = cus
+  -- r69: the hover keys (party and raid) live on the Raid page: a way there from the clicks
+  local hk = UI:Button(p, "Hover keys...", 110, 22, function()
+    local rp = win and win.pages and win.pages[5]
+    if rp and rp.c_keys and S.HealAssistSearchGo then S.HealAssistSearchGo({ tab = 5, obj = rp.c_keys.label or rp.c_keys }) end
+  end, "Keys that cast on the frame under the mouse, in a party and in a raid (Raid page). Hold a key to keep casting with the game's Press and Hold Casting.")
+  hk:SetPoint("BOTTOMLEFT", 168, 14)
+  p.hoverKeys = hk
   local def = UI:Button(p, "Default clicks", 120, 22, function()
     UI:Confirm("Put every click back to the defaults for your class?", function() CL().binds = defaultBinds(myClass()); refreshAll(); S:RefreshHealAssist() end, "Reset")
   end)
@@ -7301,7 +7352,7 @@ local function buildRaid(p)
     p.tiers[t] = dd; y = y - 30
   end
   -- 2) hover keys
-  check("2) Hover + key: point at a frame and press a key", "keys", "While the mouse is over a frame, these keys cast on that person (also in combat). Your normal key bindings come back when the mouse leaves.")
+  check("2) Hover + key: point at a frame and press a key (party and raid)", "keys", { "While the mouse is over a frame, these keys cast on that person (also in combat), on party and raid frames. Your normal key bindings come back when the mouse leaves.", "Hold a key to keep casting: turn on Press and Hold Casting in the game's Options > Accessibility.", "\"Where you point\" casts the rank for the spot of the bar under the mouse, like \"rank by where you click\"." })
   local spellOpts = function()
     local out = { { value = "main", text = "Main heal" } }
     if RAID.groupKey() then out[#out + 1] = { value = "group", text = "Group heal" } end
@@ -7312,7 +7363,7 @@ local function buildRaid(p)
     out[#out + 1] = { value = "__add", text = "|cff55ff55+ Add another spell...|r" }
     return out
   end
-  local rankOpts = { { value = "top", text = "Top rank" }, { value = "tier3", text = "Heavy tier" },
+  local rankOpts = { { value = "point", text = "Where you point" }, { value = "top", text = "Top rank" }, { value = "tier3", text = "Heavy tier" },
     { value = "tier2", text = "Medium tier" }, { value = "tier1", text = "Light tier" } }
   p.keyRows = {}
   for i = 1, 5 do
