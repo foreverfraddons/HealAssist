@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 72
+local REV = 73
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -2134,8 +2134,13 @@ end
 -- r69 (user: "build it for both raid and party"): hover keys on HealAssist's own frames in a party too, not only on
 -- raid frames. r70: tested in game - holding a hover key casts ONCE (Blizzard's Press and Hold Casting repeats only
 -- its own action bar buttons), so nothing here promises a repeat
+-- r73 (user: "Hide feature from public release for now"): hover keys are off and their settings hidden unless this
+-- account unlocked them (/healassist hoverkeys, not in the help; saved account-wide, not in profiles)
+function S.HAKeysOK()
+  return store().hoverDev == true
+end
 function RAID.keysOn(b)
-  return (RAID.cfg().keys and b and not b.haForeign and not b.haPreview and not b.fakeIndex) and true or false
+  return (S.HAKeysOK() and RAID.cfg().keys and b and not b.haForeign and not b.haPreview and not b.fakeIndex) and true or false
 end
 -- a hover key row's name, or nil (empty / switched off)
 function RAID.keyName(row)
@@ -2145,7 +2150,7 @@ end
 function RAID.keySig()
   local r, t = RAID.cfg(), {}
   for i = 1, 5 do local row = r.keyList[i] or {}; t[i] = tostring(row.key) .. "/" .. tostring(row.spell) .. "/" .. tostring(row.rank) end
-  return (r.keys and "K" or "k") .. table.concat(t, ";")
+  return (r.keys and "K" or "k") .. (S.HAKeysOK() and "U" or "u") .. table.concat(t, ";")
 end
 -- hover keys: which key casts what on this frame (out of combat; zones and the magnifier copy it)
 function RAID.keyAttrs(b, u, forCombat)
@@ -2728,7 +2733,7 @@ function S.HealAssistZones(b)
     end
     -- r69: hover keys set to "where you point": over this zone the key casts the zone's rank (the zone owns the
     -- key then, see ENTER). Over the magnifier the keys belong to the frame it shows (its keys are read there).
-    local kon = b.haMag or RAID.keysOn(b)
+    local kon = (b.haMag and S.HAKeysOK()) or RAID.keysOn(b)
     for k = 1, 5 do
       local row = rc.keyList[k]
       local kb = kon and RAID.keyName(row) and RAID.keyBind(row) or nil
@@ -6557,12 +6562,12 @@ local function buildClicks(p)
   cus:SetPoint("BOTTOMLEFT", 14, 14)
   p.addSpell = cus
   -- r69: the hover keys (party and raid) live on the Raid page: a way there from the clicks
-  local hk = UI:Button(p, "Hover keys...", 110, 22, function()
+  local hk = S.HAKeysOK() and UI:Button(p, "Hover keys...", 110, 22, function()
     local rp = win and win.pages and win.pages[5]
     if rp and rp.c_keys and S.HealAssistSearchGo then S.HealAssistSearchGo({ tab = 5, obj = rp.c_keys.label or rp.c_keys }) end
   end, "Keys that cast on the frame under the mouse, in a party and in a raid (Raid page).")
-  hk:SetPoint("BOTTOMLEFT", 168, 14)
-  p.hoverKeys = hk
+  if hk then hk:SetPoint("BOTTOMLEFT", 168, 14) end      -- r73: only when unlocked
+  p.hoverKeys = hk or nil
   local def = UI:Button(p, "Default clicks", 120, 22, function()
     UI:Confirm("Put every click back to the defaults for your class?", function() CL().binds = defaultBinds(myClass()); refreshAll(); S:RefreshHealAssist() end, "Reset")
   end)
@@ -7320,7 +7325,7 @@ local function buildRaid(p)
   local sf, c = UI:Scroll(p, W - 16, H - 90)
   sf:SetPoint("TOPLEFT", 8, -4)
   local y = -6
-  local hint = UI:Text(c, "|cffaaaaaaRaid frames are small, so the rank pins and 8 zones don't fit. Turn on any mix of the four helpers below - they all work in combat. Test mode with 10 or more made-up people shows the raid layout.|r", "small")
+  local hint = UI:Text(c, "|cffaaaaaaRaid frames are small, so the rank pins and 8 zones don't fit. Turn on any mix of the " .. (S.HAKeysOK() and "four" or "three") .. " helpers below - they all work in combat. Test mode with 10 or more made-up people shows the raid layout.|r", "small")
   hint:SetPoint("TOPLEFT", 6, y); hint:SetWidth(W - 50); hint:SetJustifyH("LEFT"); y = y - 44
   local wl = UI:Text(c, "Raid mode:", "small"); wl:SetPoint("TOPLEFT", 8, y - 5)
   p.when = UI:Dropdown(c, 220, { { value = "raid", text = "When in a raid group" }, { value = "always", text = "Always (also in a party)" }, { value = "never", text = "Never" } }, R().when,
@@ -7356,44 +7361,48 @@ local function buildRaid(p)
     dd:SetPoint("TOPLEFT", 110, y)
     p.tiers[t] = dd; y = y - 30
   end
-  -- 2) hover keys
-  check("2) Hover + key: point at a frame and press a key (party and raid)", "keys", { "While the mouse is over a frame, these keys cast on that person (also in combat), on party and raid frames. Your normal key bindings come back when the mouse leaves.", "One press, one cast: the game's Press and Hold Casting only repeats its own action bar keys.", "\"Where you point\" casts the rank for the spot of the bar under the mouse, like \"rank by where you click\"." })
-  local spellOpts = function()
-    local out = { { value = "main", text = "Main heal" } }
-    if RAID.groupKey() then out[#out + 1] = { value = "group", text = "Group heal" } end
-    for _, k in ipairs(classKeys()) do out[#out + 1] = { value = k, text = sname(k) } end
-    for _, o in ipairs(cureOptions()) do out[#out + 1] = { value = "cure:" .. o.value, text = o.text } end
-    out[#out + 1] = { value = "target", text = "Target them" }
-    out[#out + 1] = { value = "none", text = "Nothing" }
-    out[#out + 1] = { value = "__add", text = "|cff55ff55+ Add another spell...|r" }
-    return out
-  end
-  local rankOpts = { { value = "point", text = "Where you point" }, { value = "top", text = "Top rank" }, { value = "tier3", text = "Heavy tier" },
-    { value = "tier2", text = "Medium tier" }, { value = "tier1", text = "Light tier" } }
-  p.keyRows = {}
-  for i = 1, 5 do
-    local row = {}
-    row.key = UI:Edit(c, 50, 24, "key", function(_, txt)
-      R().keyList[i].key = S.Trim(txt or ""):upper(); changed()
-    end)
-    row.key:SetPoint("TOPLEFT", 34, y)
-    row.spell = UI:Dropdown(c, 170, spellOpts, R().keyList[i].spell, function(v)
-      if v == "__add" then if p.Refresh then p:Refresh() end; S:ShowHealAssistSpells() return end
-      R().keyList[i].spell = v; changed()
-    end)
-    row.spell:SetPoint("TOPLEFT", 92, y)
-    row.rank = UI:Dropdown(c, 140, rankOpts, R().keyList[i].rank, function(v) R().keyList[i].rank = v; changed() end)
-    row.rank:SetPoint("TOPLEFT", 270, y)
-    p.keyRows[i] = row; y = y - 30
+  -- 2) hover keys (r73: only built when this account unlocked them; the next steps number on)
+  local kn = 2
+  if S.HAKeysOK() then
+    kn = 3
+    check("2) Hover + key: point at a frame and press a key (party and raid)", "keys", { "While the mouse is over a frame, these keys cast on that person (also in combat), on party and raid frames. Your normal key bindings come back when the mouse leaves.", "One press, one cast: the game's Press and Hold Casting only repeats its own action bar keys.", "\"Where you point\" casts the rank for the spot of the bar under the mouse, like \"rank by where you click\"." })
+    local spellOpts = function()
+      local out = { { value = "main", text = "Main heal" } }
+      if RAID.groupKey() then out[#out + 1] = { value = "group", text = "Group heal" } end
+      for _, k in ipairs(classKeys()) do out[#out + 1] = { value = k, text = sname(k) } end
+      for _, o in ipairs(cureOptions()) do out[#out + 1] = { value = "cure:" .. o.value, text = o.text } end
+      out[#out + 1] = { value = "target", text = "Target them" }
+      out[#out + 1] = { value = "none", text = "Nothing" }
+      out[#out + 1] = { value = "__add", text = "|cff55ff55+ Add another spell...|r" }
+      return out
+    end
+    local rankOpts = { { value = "point", text = "Where you point" }, { value = "top", text = "Top rank" }, { value = "tier3", text = "Heavy tier" },
+      { value = "tier2", text = "Medium tier" }, { value = "tier1", text = "Light tier" } }
+    p.keyRows = {}
+    for i = 1, 5 do
+      local row = {}
+      row.key = UI:Edit(c, 50, 24, "key", function(_, txt)
+        R().keyList[i].key = S.Trim(txt or ""):upper(); changed()
+      end)
+      row.key:SetPoint("TOPLEFT", 34, y)
+      row.spell = UI:Dropdown(c, 170, spellOpts, R().keyList[i].spell, function(v)
+        if v == "__add" then if p.Refresh then p:Refresh() end; S:ShowHealAssistSpells() return end
+        R().keyList[i].spell = v; changed()
+      end)
+      row.spell:SetPoint("TOPLEFT", 92, y)
+      row.rank = UI:Dropdown(c, 140, rankOpts, R().keyList[i].rank, function(v) R().keyList[i].rank = v; changed() end)
+      row.rank:SetPoint("TOPLEFT", 270, y)
+      p.keyRows[i] = row; y = y - 30
+    end
   end
   -- 3) magnifier
-  check("3) Magnifier: hovering pops up a big frame with the full rank zones", "mag", "Click the big frame to cast - its zones and badges work like the party frames. Works in combat.")
+  check(kn .. ") Magnifier: hovering pops up a big frame with the full rank zones", "mag", "Click the big frame to cast - its zones and badges work like the party frames. Works in combat.")
   local sl = UI:Text(c, "Side:", "small"); sl:SetPoint("TOPLEFT", 34, y - 5)
   p.magSide = UI:Dropdown(c, 120, { { value = "RIGHT", text = "Right" }, { value = "LEFT", text = "Left" } }, R().magSide, function(v) R().magSide = v; changed() end)
   p.magSide:SetPoint("TOPLEFT", 110, y); y = y - 32
   slider("Magnifier size", "magScale", 1, 2, 0.05, function(v) return string.format("%.2f", v) end)
   -- 4) letter badges
-  check("4) Letter badges: S / C / L shows which click fits", "badges", "A letter on each frame tells you which modifier click casts the right rank for their missing health (S = Shift, C = Ctrl, L = plain click). Also in combat.")
+  check((kn + 1) .. ") Letter badges: S / C / L shows which click fits", "badges", "A letter on each frame tells you which modifier click casts the right rank for their missing health (S = Shift, C = Ctrl, L = plain click). Also in combat.")
   y = y - 6
   local hl = UI:Text(c, "Heal-over-time corner (raid):", "small"); hl:SetPoint("TOPLEFT", 8, y - 5)
   p.hotPos = UI:Dropdown(c, 140, RAID.CORNERS, R().hotPos, function(v) R().hotPos = v; changed() end)
@@ -7430,7 +7439,7 @@ local function buildRaid(p)
     local r = R()
     self.when:SetValue(r.when)
     for _, k in ipairs({ "w", "h", "perCol", "spacing", "names", "magScale", "hotSize" }) do self[k]:SetValue(r[k]) end
-    for _, k in ipairs({ "tiers", "keys", "mag", "badges" }) do self["c_" .. k]:SetChecked(r[k] and true or false) end
+    for _, k in ipairs({ "tiers", "keys", "mag", "badges" }) do if self["c_" .. k] then self["c_" .. k]:SetChecked(r[k] and true or false) end end
     local key = primaryKey()
     local tr, auto = RAID.tierRanks(key)
     for t = 1, 3 do
@@ -7438,7 +7447,7 @@ local function buildRaid(p)
       dd:SetValue(r.tier[t] or "auto")
       dd.text:SetText(r.tier[t] and ("Rank " .. tostring(tr and tr[t] or r.tier[t])) or ("Auto" .. (auto and (" (Rank " .. auto[t] .. ")") or "")))
     end
-    for i, row in ipairs(self.keyRows) do
+    for i, row in ipairs(self.keyRows or {}) do
       local kr = r.keyList[i]
       row.key:SetText(kr.key or "")
       row.spell:SetValue(kr.spell); row.rank:SetValue(kr.rank)
@@ -7452,7 +7461,7 @@ local function buildRaid(p)
     end
     local on = RAID.on()
     local st = "Raid mode is " .. (on and "|cff55ff55on|r" or "|cff888888off|r") .. " right now."
-    if RAID.wrapWhy then st = st .. "\n|cffff7777Hover keys / magnifier refused:|r " .. RAID.wrapWhy end
+    if RAID.wrapWhy then st = st .. "\n|cffff7777" .. (S.HAKeysOK() and "Hover keys / magnifier" or "Magnifier") .. " refused:|r " .. RAID.wrapWhy end
     if not key then st = st .. "\n|cffffd100No main heal on your clicks - tiers and \"Main heal\" keys do nothing.|r" end
     self.status:SetText(st)
   end
@@ -7469,7 +7478,8 @@ end
 -- scrolls it into view and flashes a gold box around it.
 ---------------------------------------------------------------------------
 local TABNAMES
-local function plainText(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+-- r73: icons (|T...|t) and runs of spaces are dropped too, so a line with spell icons is found by its words
+local function plainText(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")) end
 local function shownUpTo(obj, top)
   local o, n = obj, 0
   while o and o ~= top and n < 30 do
@@ -8017,6 +8027,13 @@ S:AddCommand("heal", "[layout|edit|check|tanks|test|preview|ladder|spells|hots]"
   if rest == "layout" or rest == "move" then S.HAG.layout() return end
   if rest == "edit" or rest == "editor" then S.HAE.win.open() return end
   if rest == "spells" then S:ShowHealAssistSpells() return end
+  if rest == "hoverkeys" then                       -- r73: hidden switch (not in the help)
+    if combat() then S:Print("HealAssist: after combat.") return end
+    local h = store(); h.hoverDev = (h.hoverDev ~= true) or nil
+    refreshAll()
+    S:Print("HealAssist hover keys " .. (h.hoverDev and "|cff55ff55unlocked|r" or "|cffff7777hidden|r") .. " on this account - /reload to update the settings window.")
+    return
+  end
   if rest == "hots" then S.HealAssistHotReport() return end
   if rest == "ladder" then if combat() then S:Print("HealAssist: after combat.") else S.HealAssistLadder() end return end
   if rest == "test" then

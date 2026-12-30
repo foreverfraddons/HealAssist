@@ -367,7 +367,7 @@ do
   for k in pairs(known) do known[k] = nil end
   for _, id in ipairs({ 331, 8004, 1064 }) do known[id] = true end
   local s3 = newS()
-  s3.db.global.healAssist = { look = { raid = { keys = true, keyList = { { key = "1", spell = "main", rank = "top" }, { key = "2", spell = "main", rank = "top" }, [4] = { key = "4", spell = "main", rank = "top" } } } } }
+  s3.db.global.healAssist = { hoverDev = true, look = { raid = { keys = true, keyList = { { key = "1", spell = "main", rank = "top" }, { key = "2", spell = "main", rank = "top" }, [4] = { key = "4", spell = "main", rank = "top" } } } } }
   _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor, _G.CC_HealAssist = nil, nil, nil
   assert(loadfile(FILE))("CommandCenter", s3); s3.listen("LOGIN")
   local okW, errW = pcall(s3.ShowHealAssist, s3)
@@ -446,7 +446,7 @@ do
   for _, id in ipairs({ 2050, 402174 }) do known[id] = true end
   local s3 = newS()
   s3.db.global.healAssist = { classes = { PRIEST = { custom = { { id = 402174, name = "Penance" } }, binds = { ["|3"] = { kind = "smart", key = "X402174" } } } },
-    look = { raid = { keys = true, keyList = { { key = "1", spell = "main" }, { key = "2", spell = "main" }, { key = "3", spell = "main" }, { key = "4", spell = "X402174", rank = "top" }, { key = "5", spell = "group" } } } } }
+    hoverDev = true, look = { raid = { keys = true, keyList = { { key = "1", spell = "main" }, { key = "2", spell = "main" }, { key = "3", spell = "main" }, { key = "4", spell = "X402174", rank = "top" }, { key = "5", spell = "group" } } } } }
   _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor, _G.CC_HealAssist = nil, nil, nil
   assert(loadfile(FILE))("CommandCenter", s3); s3.listen("LOGIN")
   s3.HealAssistRefreshAll()

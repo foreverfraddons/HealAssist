@@ -10,6 +10,7 @@ S.Changelog = {
   { v = "next",
     fixed = {
       "When someone joined the raid in the middle of a fight, the rank areas and cure buttons on a frame could still act on the person who was there before (so an alive player's frame could try to revive). They now always act on whoever the frame shows.",
+      "The settings search now finds lines that show spell icons by their words (for example a cure's name in the Auras page's cure list).",
     },
     changed = {
       "No more \"the game cast Rank N even by name\" chat lines when you click quickly across the rank areas (it happened when a new click landed while the last heal was still going out). /healassist check still shows it.",
@@ -20,8 +21,6 @@ S.Changelog = {
       "HealAssist is in the game's addons menu next to the minimap: left click opens the settings, right click turns test mode on or off.",
       "Binding Heal is built in for priests (it shows once you know it).",
       "/healassist tanks shows who counts as a tank in your group, and why.",
-      "Hover keys work on party frames too (not only in a raid): point at someone and press a key to heal them. Find them on the Raid page, or with \"Hover keys...\" on the Clicks page.",
-      "Hover keys can cast \"Where you point\": the rank for the spot of the bar under your mouse, just like \"rank by where you click\".",
     },
     changed = {
       "/healassist theme is gone (the windows have their own look now).",
@@ -41,10 +40,10 @@ S.Changelog = {
       "Look editor: picking another group size updates the preview at once, colour changes reach your frames once you stop picking (as the sliders do), and the colour picker closes with the editor.",
       "Settings: the Profiles list always shows the profile in use, the search highlight goes round the whole setting and its list closes when you move away, a click with no spell says \"Pick a spell\", the Auras page counts the frames really shown, menus widen for long names, shared profile strings say which HealAssist version made them, and the Clicks page's \"Rank zones\" tick box no longer runs past the window's edge.",
       "Heal-over-time timers could stay missing after a /reload inside a dungeon - they show again.",
-      "A shared profile string with odd values (a frame size of 0, a broken hover-key list) can no longer break your frames or the settings window; if one settings page can't be built, the others still open.",
-      "When your own copy of a spell becomes built in, or you remove one of your spells, the raid hover keys on it follow (they kept the old spell's code).",
+      "A shared profile string with odd values (such as a frame size of 0) can no longer break your frames or the settings window; if one settings page can't be built, the others still open.",
+      "When your own copy of a spell becomes built in, or you remove one of your spells, the raid settings that used it follow (they kept the old spell's code).",
       "Raid group frames now have their raid size already while you're in a party, so a raid formed during a fight doesn't show overlapping groups.",
-      "Ranks switched off for tanks are now also skipped by the raid click areas, hover keys and letter badges on a tank's frame.",
+      "Ranks switched off for tanks are now also skipped by the raid click areas and letter badges on a tank's frame.",
       "Cure buttons fit on small raid frames, and cure icons made bigger in the look editor no longer overlap on EllesmereUI's frames. Rank marks and the health text are placed right from the first moment.",
     },
   },
@@ -90,14 +89,14 @@ S.Changelog = {
       "Out of combat: keep the frames shown, fade them or hide them until a fight starts (Frames tab).",
     },
     fixed = {
-      "Alt + left click targets again, and so do the other target and menu clicks besides a plain left click (Ctrl + left click, right-click menus, raid hover keys) - the game had started ignoring them on frames.",
+      "Alt + left click targets again, and so do the other target and menu clicks besides a plain left click (Ctrl + left click, right-click menus) - the game had started ignoring them on frames.",
       "The debuff tint on the health bar is really see-through now: it stayed solid whatever Bar tint strength was set to.",
     },
   },
   { v = "1.0.2",
     added = {
       "Heal-over-time timers: Riptide, Renew, Prayer of Mending, Rejuvenation, Regrowth and Wild Growth show on each frame as a small icon with the seconds left - yours or everyone's, also in combat. Settings on the new Auras tab, and /healassist hots checks what your target has. Riptide and Wild Growth can also be put on your clicks.",
-      "Raid mode: smaller frames in group columns when you're in a raid (or always, or never), with four ways to pick a rank that you can mix freely - three click areas (heavy, medium, light), hover a frame and press 1-5, a magnifier that pops up a full-size frame with all the rank zones, and letter badges (S, C, L) that say which click fits. Settings on the new Raid tab, and the heal-over-time icons get their own corner and size for raid frames.",
+      "Raid mode: smaller frames in group columns when you're in a raid (or always, or never), with three ways to pick a rank that you can mix freely - three click areas (heavy, medium, light), a magnifier that pops up a full-size frame with all the rank zones, and letter badges (S, C, L) that say which click fits. Settings on the new Raid tab, and the heal-over-time icons get their own corner and size for raid frames.",
       "Role icons: a tank, healer or damage icon in the top-left corner of each frame (main tank / main assist in raids without roles), also where the game keeps roles hidden from addons. Switch it off on the Frames tab.",
       "Debuff icons: up to 3 debuffs in the bottom-left corner of each frame with the time left, each bordered in its type's colour (Magic blue, Curse purple, Poison green, Disease brown) - also in combat. On the Auras tab.",
       "Click to revive: any click on a dead person's frame casts your revive (Ancestral Spirit, Resurrection, Redemption or Rebirth) - any button or modifier except Alt + left click, also in combat. Switch it off on the Frames tab.",

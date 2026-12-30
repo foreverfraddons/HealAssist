@@ -222,7 +222,8 @@ function print(...) io.write(table.concat((function(...) local t = {} for i = 1,
 _print = print
 
 -- addon namespace + UI stub
-local S = { db = { global = {} } }
+-- r73: hover keys are hidden unless unlocked; this harness runs unlocked (the locked copy is the r73 block)
+local S = { db = { global = { healAssist = { hoverDev = true } } } }
 local listeners, events, commands = {}, {}, {}
 function S:On(e, fn) events[e] = events[e] or {}; table.insert(events[e], fn) end
 function S:Listen(m, fn) listeners[m] = listeners[m] or {}; table.insert(listeners[m], fn) end
@@ -272,7 +273,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 72, "revision line registered")
+check(S.rev == 73, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -2346,7 +2347,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 72, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 73, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -3661,6 +3662,111 @@ do
   inCombat = false
   SecureCmdOptionParse = keepParse
   LKr.deadRes = keepDR; S.HAResCache = nil; fire("PLAYER_REGEN_ENABLED")
+end
+
+-- r73 (user: "Hide feature from public release for now" - all hover keys; "That check to make sure everything can
+-- be found via search in the settings window"): every label on every settings page is found by the search
+local function searchCoverage(Sx, w, tag)
+  local miss, total = {}, 0
+  local function shown(o, pane)
+    local n = 0
+    while o and n < 30 do
+      if o == pane then return true end
+      if o.__shown == false then return false end
+      o = o.GetParent and o:GetParent(); n = n + 1
+    end
+    return o == pane
+  end
+  local function walk(f, i, pane, d)
+    if d > 12 then return end
+    local regs = { pcall(function() return f:GetRegions() end) }
+    for j = 2, #regs do
+      local r = regs[j]
+      local t = type(r) == "table" and r.__font and r:GetText()
+      if type(t) == "string" then
+        t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("%s+", " ")
+        t = S.Trim(t)
+        if #t >= 2 and #t <= 80 and shown(r, pane) and t:find("%a%a") then
+          total = total + 1
+          local ok = false
+          for _, h in ipairs(Sx.HealAssistSearch(t)) do if h.tab == i and h.text == t then ok = true break end end
+          if not ok then miss[#miss + 1] = i .. ":" .. t end
+        end
+      end
+    end
+    local kids = { pcall(function() return f:GetChildren() end) }
+    for j = 2, #kids do if type(kids[j]) == "table" then walk(kids[j], i, pane, d + 1) end end
+  end
+  for i, pane in ipairs(w.pages) do w.tabs:Select(i); walk(pane, i, pane, 0) end
+  check(total > 60 and #miss == 0, "r73: " .. tag .. ": the search finds every label on every page (" .. total .. " labels, missed: " .. table.concat(miss, " | ") .. ")")
+end
+do
+  local w = _G.CC_HealAssist
+  searchCoverage(S, w, "unlocked")
+  local hits = S.HealAssistSearch("Hover + key")
+  check(#hits >= 1 and hits[1].tab == 5, "r73: unlocked: the hover keys are on the Raid page and found by the search")
+  local cp = S.HealAssistSearch("Cure Poison")
+  local onAuras = false
+  for _, h in ipairs(cp) do if h.tab == 4 and h.text:find("Your cures", 1, true) then onAuras = true end end
+  check(onAuras, "r73: the Auras page's cure line (with spell icons) is found by a cure's name")
+  check(w.pages[1].hoverKeys ~= nil, "r73: unlocked: the Clicks page has its Hover keys... button")
+end
+do
+  -- a second copy of HealAssist on an account that never unlocked the keys, with hover keys saved as on
+  local S2 = { db = { global = { healAssist = { look = { raid = { keys = true, when = "always",
+    keyList = { { key = "1", spell = "main", rank = "point" }, { key = "2", spell = "main", rank = "top" } } } } } } } }
+  local ev2, li2, cm2 = {}, {}, {}
+  function S2:On(e, fn) ev2[e] = ev2[e] or {}; table.insert(ev2[e], fn) end
+  function S2:Listen(m, fn) li2[m] = li2[m] or {}; table.insert(li2[m], fn) end
+  function S2:AddCommand(c, a, d, fn) cm2[c] = fn end
+  S2.printed = {}
+  function S2:Print(m) S2.printed[#S2.printed + 1] = tostring(m) end
+  S2.Trim = S.Trim
+  function S2:ModuleRev(n, r) S2.rev = r end
+  S2.UI = S.UI; S2.report = S.report
+  local keepG = { _G.CC_HealAssist, _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor }
+  _G.CC_HealAssist, _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor = nil, nil, nil
+  local ok, err = pcall(function() assert(loadfile(arg[1] or "HealAssist.lua"))("CommandCenter", S2) end)
+  check(ok and S2.rev == 73, "r73: a second copy loads (" .. tostring(err) .. ")")
+  for _, fn in ipairs(li2.LOGIN or {}) do fn() end
+  check(S2.HAKeysOK() == false, "r73: hover keys are hidden on an account that never unlocked them")
+  S2:ShowHealAssist()
+  local w2 = _G.CC_HealAssist
+  local rp = w2 and w2.pages and w2.pages[5]
+  check(rp and rp.c_keys == nil and rp.keyRows == nil, "r73: hidden: the Raid page has no hover key settings")
+  check(rp and rp.c_mag and rp.c_mag.label:GetText():sub(1, 3) == "2) " and rp.c_badges.label:GetText():sub(1, 3) == "3) ", "r73: hidden: the Raid page steps number on (2) magnifier, 3) letter badges)")
+  check(w2.pages[1].hoverKeys == nil, "r73: hidden: no Hover keys... button on the Clicks page")
+  local hintT = {}
+  local function grab(f, d)
+    if d > 12 then return end
+    for _, r in ipairs({ f:GetRegions() }) do local t = r.__font and r:GetText(); if type(t) == "string" and t:find("helpers below", 1, true) then hintT[#hintT + 1] = t end end
+    for _, k in ipairs({ f:GetChildren() }) do grab(k, d + 1) end
+  end
+  grab(rp, 0)
+  check(#hintT == 1 and hintT[1]:find("three helpers", 1, true), "r73: hidden: the Raid page hint counts three helpers")
+  local okR = pcall(function() for i = 1, #w2.pages do w2.tabs:Select(i) end; S2:RefreshHealAssist() end)
+  check(okR, "r73: hidden: every page opens and refreshes")
+  local found = {}
+  for _, q in ipairs({ "hover +", "hover key", "Where you point", "point at a frame", "press and hold" }) do
+    for _, h in ipairs(S2.HealAssistSearch(q)) do found[#found + 1] = h.text end
+  end
+  check(#found == 0, "r73: hidden: the search finds nothing about hover keys (" .. table.concat(found, " | ") .. ")")
+  searchCoverage(S2, w2, "hidden")
+  -- no frame gets a hover key (saved keys = true, rows set)
+  local R2 = S2.HealAssistRaid
+  check(R2.keysOn({}) == false, "r73: hidden: keysOn is off for a normal frame")
+  local sigLocked = R2.keySig()
+  -- the hidden switch: /healassist hoverkeys (through the "heal" command), and back
+  cm2.heal("hoverkeys")
+  check(S2.HAKeysOK() == true and S2.db.global.healAssist.hoverDev == true and R2.keysOn({}) == true, "r73: /healassist hoverkeys unlocks them on this account")
+  check(R2.keySig() ~= sigLocked, "r73: unlocking changes the zones' signature (they get rebuilt)")
+  check(S2.printed[#S2.printed]:find("unlocked") and S2.printed[#S2.printed]:find("/reload"), "r73: it says so and asks for a /reload")
+  cm2.heal("hoverkeys")
+  check(S2.HAKeysOK() == false and S2.db.global.healAssist.hoverDev == nil, "r73: the same command hides them again")
+  local inP = false
+  for _, pr in pairs(S2.db.global.healAssist.profiles or {}) do if type(pr) == "table" and (pr.hoverDev ~= nil or (pr.look and pr.look.hoverDev ~= nil)) then inP = true end end
+  check(not inP, "r73: no profile holds the switch")
+  _G.CC_HealAssist, _G.CC_HealAssistGroup, _G.CC_HealAssistAnchor = keepG[1], keepG[2], keepG[3]
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)
