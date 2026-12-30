@@ -272,7 +272,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 70, "revision line registered")
+check(S.rev == 71, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -504,6 +504,23 @@ check(S.db.global.healAssist.look.castBy == "id" and printed == 0, "r41: an id t
 fire("UNIT_SPELLCAST_SUCCEEDED", "player", "guid", 332)
 check(S.HealAssistLastCast().got == 2, "r41: the next event with the real rank is still checked")
 S.Print = oldP; C_Spell = savedCS
+-- r71 (user: spamming clicks on different zones printed "asked for Rank 6, the game cast Rank 7 even by name"
+-- every time): already casting by name -> no chat line, the check is still recorded
+do
+  S.db.global.healAssist.look.castBy = "name"
+  fire("PLAYER_REGEN_ENABLED")
+  local said = 0
+  local keepP = S.Print; S.Print = function(...) said = said + 1 end
+  local odd0 = S.HAOddCasts or 0
+  b.__scripts.PostClick(b, "LeftButton")
+  fire("UNIT_SPELLCAST_SENT", "player", "Tank", "guid", 939)   -- Rank 5 came out for the Rank 2 click
+  S.Print = keepP
+  local lc2 = S.HealAssistLastCast()
+  check(said == 0, "r71: a wrong rank while casting by name says nothing in chat")
+  check(lc2 and lc2.want == 2 and lc2.got == 5 and lc2.odd and (S.HAOddCasts or 0) == odd0 + 1, "r71: ... but it is recorded for /healassist check")
+  check(S.db.global.healAssist.look.castBy == "name", "r71: casting by name stays on")
+  S.db.global.healAssist.look.castBy = "id"; fire("PLAYER_REGEN_ENABLED")
+end
 S.db.global.healAssist.classes.SHAMAN.binds["|1"] = savedLeft
 -- health hidden out of combat: percent API, then the secure click measures the bar
 secretMode = true
@@ -2329,7 +2346,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 70, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 71, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)

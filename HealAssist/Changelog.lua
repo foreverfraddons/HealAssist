@@ -7,7 +7,11 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next" },
+  { v = "next",
+    changed = {
+      "No more \"the game cast Rank N even by name\" chat lines when you click quickly across the rank areas (it happened when a new click landed while the last heal was still going out). /healassist check still shows it.",
+    },
+  },
   { v = "1.1.2",
     added = {
       "HealAssist is in the game's addons menu next to the minimap: left click opens the settings, right click turns test mode on or off.",

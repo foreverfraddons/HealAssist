@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 70
+local REV = 71
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -6057,7 +6057,11 @@ local function onCast(_, unit, a2, a3, a4)
       sname(key), want.rank, r, sname(key), combat() and " after this fight" or ""))
     if S.RefreshHealAssist then S:RefreshHealAssist() end
   else
-    S:Print(string.format("HealAssist: asked for %s Rank %d, the game cast Rank %d even by name. Please send me " .. CMD .. " check.", sname(key), want.rank, r))
+    -- r71 (user: "make these messages silent", spamming clicks on different rank zones): clicking another zone
+    -- while a heal is still going out pairs the new click with the earlier cast, so this was mostly a false
+    -- alarm. Kept quiet: /healassist check shows the last cast check and how many did not match.
+    lastCast.odd = true
+    S.HAOddCasts = (S.HAOddCasts or 0) + 1
   end
 end
 S:On("UNIT_SPELLCAST_SENT", onCast)
@@ -8073,6 +8077,7 @@ S:AddCommand("heal", "[layout|edit|check|tanks|test|preview|ladder|spells|hots]"
     print("  health hidden from addons: " .. tostring(healthHidden(u)) .. " (ranks come from where you click, not from health)")
     local lc = S.HealAssistLastCast and S.HealAssistLastCast()
     if lc then print(string.format("  last cast check: asked Rank %s, game cast Rank %s (%s, by %s)", tostring(lc.want), tostring(lc.got), sname(lc.key), tostring(lc.by))) end
+    if (S.HAOddCasts or 0) > 0 then print(string.format("  casts that came out at another rank this session: %d (often a click on another rank area while a heal was still going out)", S.HAOddCasts)) end
     for _, b in ipairs(kids) do
       local bu = b:GetAttribute("unit")
       if b:IsVisible() and bu then
