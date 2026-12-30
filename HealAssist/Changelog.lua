@@ -7,7 +7,8 @@
 local _, S = ...
 if S.yield then return end
 S.Changelog = {
-  { v = "next",
+  { v = "next" },
+  { v = "1.1.3",
     fixed = {
       "When someone joined the raid in the middle of a fight, the rank areas and cure buttons on a frame could still act on the person who was there before (so an alive player's frame could try to revive). They now always act on whoever the frame shows.",
       "The settings search now finds lines that show spell icons by their words (for example a cure's name in the Auras page's cure list).",
