@@ -272,7 +272,7 @@ S.report = function(e) print("REPORT: " .. tostring(e)) end
 -- load
 local chunk = assert(loadfile(arg[1] or "HealAssist.lua"))
 chunk("CommandCenter", S)
-check(S.rev == 71, "revision line registered")
+check(S.rev == 72, "revision line registered")
 
 -- the mock header can't lay frames out, so the r51 "role sort failed" fallback is tested on its own (r51 block)
 local realRoleCheck = S.HAG.roleCheck
@@ -658,7 +658,7 @@ fire("PLAYER_REGEN_ENABLED")
 local list = S.HealAssistDispelButtonsList()
 check(#list == 1 and list[1].name == "Cure Poison" and list[1].types.Poison, "only the cures you know: Cure Poison")
 local db = b.haDispel and b.haDispel[1]
-check(db and db.__shown and db.__attr.spell1 == "Cure Poison" and db.__attr.unit == "party1", "cure button on the frame casts Cure Poison on them")
+check(db and db.__shown and db.__attr.spell1 == "Cure Poison" and db.__attr.unit == nil and db.__attr["useparent-unit"] == true, "cure button on the frame casts Cure Poison on them (r72: on whoever its frame shows)")
 fire("UNIT_AURA", "party1"); S.HealAssistTick()
 check(b.dispelText.__text:find("Poison") and not b.dispelText.__text:find("Curse"), "bar says Poison (curse hidden: can't remove): " .. tostring(b.dispelText.__text))
 check(db.__alpha == nil or true, "button lit")
@@ -2346,7 +2346,7 @@ do
   local str = P.export("Raids", { clicks = true, ranks = true, look = true, spells = true, pos = false })
   check(type(str) == "string" and str:sub(1, 5) == "!HA1!", "r57: export makes a HealAssist string")
   local data, why = P.decode("  " .. str .. "\n")
-  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 71, "r57: the string reads back (spaces ignored): " .. tostring(why))
+  check(data and data.name == "Raids" and data.class == "SHAMAN" and data.rev == 72, "r57: the string reads back (spaces ignored): " .. tostring(why))
   check(data.parts.look and data.parts.look.at == nil and data.parts.pos == nil and data.parts.look.ed.name.x == 3, "r57: positions left out by default, the editor's parts in")
   check(data.parts.classes.SHAMAN.spells.HW.tank.th[2] == 10, "r57: tank steps go with the ranks")
   local bad = str:sub(1, 20) .. (str:sub(21, 21) == "A" and "B" or "A") .. str:sub(22)
@@ -3623,6 +3623,44 @@ do
   IsInRaid = keepRaid; r.when, r.keys, r.mag = keepWhen, keepKeys, keepMag
   for i = 1, 5 do r.keyList[i] = keepRows[i] end
   fire("GROUP_ROSTER_UPDATE"); S.HealAssistLayout(); fire("PLAYER_REGEN_ENABLED")
+end
+-- r72 (user: someone joined the raid mid-fight dead, and an alive person's frame acted dead): the header moves
+-- people between frames in combat; zones and cure buttons must follow the frame, not keep the unit from before
+do
+  inCombat = false; secretMode = false
+  S.db.global.healAssist.look.zones = true
+  fire("PLAYER_REGEN_ENABLED")
+  local fb = kid("party1")
+  local zs, own = 0, 0
+  for _, z in ipairs(fb.haZones or {}) do
+    zs = zs + 1
+    if z.__attr.unit ~= nil then own = own + 1 end
+    check(z.__attr["useparent-unit"] == true, "r72: zone " .. zs .. " asks its frame who it is on")
+  end
+  check(zs >= 2 and own == 0, "r72: no zone keeps a unit of its own (" .. zs .. " zones, " .. own .. " with one)")
+  for _, d in ipairs(fb.haDispel or {}) do
+    check(d.__attr.unit == nil and d.__attr["useparent-unit"] == true, "r72: cure buttons ask their frame too")
+  end
+  -- the revive check reads the frame's person: the header puts someone else (alive) into this frame mid-fight
+  local LKr = S.db.global.healAssist.look
+  local keepDR = LKr.deadRes
+  LKr.deadRes = true; S.HAResCache = { by = LKr.castBy, v = 20610, rank = 3 }; fire("PLAYER_REGEN_ENABLED")
+  local z1 = fb.haZones[1]
+  z1.GetParent = function() return fb end
+  local keepParse = SecureCmdOptionParse
+  local deadWho = { party4 = true }
+  SecureCmdOptionParse = function(txt) local u = txt:match("^%[@([^,]+),dead%]"); return (u and deadWho[u]) and "1" or "0" end
+  local before = z1.__attr.spell1
+  inCombat = true
+  fb.__attr.unit = "party4"          -- the dead newcomer lands in this frame
+  click(z1, "LeftButton")
+  check(z1.__attr.spell1 == 20610, "r72: the frame now shows the dead newcomer -> its zone revives them")
+  fb.__attr.unit = "party1"          -- the alive person is back in this frame
+  click(z1, "LeftButton")
+  check(z1.__attr.spell1 == before, "r72: the frame shows an alive person -> its zone heals, it doesn't act dead")
+  inCombat = false
+  SecureCmdOptionParse = keepParse
+  LKr.deadRes = keepDR; S.HAResCache = nil; fire("PLAYER_REGEN_ENABLED")
 end
 print(errors == 0 and "ALL PASSED" or (errors .. " FAILED"))
 os.exit(errors == 0 and 0 or 1)

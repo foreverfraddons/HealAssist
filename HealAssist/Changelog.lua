@@ -8,6 +8,9 @@ local _, S = ...
 if S.yield then return end
 S.Changelog = {
   { v = "next",
+    fixed = {
+      "When someone joined the raid in the middle of a fight, the rank areas and cure buttons on a frame could still act on the person who was there before (so an alive player's frame could try to revive). They now always act on whoever the frame shows.",
+    },
     changed = {
       "No more \"the game cast Rank N even by name\" chat lines when you click quickly across the rank areas (it happened when a new click landed while the last heal was still going out). /healassist check still shows it.",
     },

@@ -15,7 +15,7 @@
 -- standalone copy steps aside (S.yield) so the frames never show twice.
 local _, S = ...
 if S.yield then return end
-local REV = 71
+local REV = 72
 if S.ModuleRev then S:ModuleRev("HealAssist", REV) end
 S.HEALASSIST_REV = REV
 local CMD = S.HA_CMD or "/ccenter heal"     -- slash command shown in texts
@@ -2213,7 +2213,8 @@ local RES = [=[
   local f = self
   if self:GetAttribute("ha-zone") then f = self:GetParent() end
   local res = f:GetAttribute("ha-res")
-  local u = self:GetAttribute("unit") or f:GetAttribute("unit")
+  -- r72: a zone asks its frame (the frame's unit is moved by the group header in combat; the zone has none)
+  local u = f:GetAttribute("unit") or self:GetAttribute("unit")
   local dead = false
   if res and u then
     dead = SecureCmdOptionParse("[@" .. u .. ",dead] 1; 0") == "1"
@@ -2610,8 +2611,7 @@ local function makeZone(b, i)
   local z = CreateFrame("Button", zname, b, "SecureUnitButtonTemplate")
   z.haParent = b
   z:SetAttribute("ha-zone", true)
-  z:SetAttribute("useparent-unit", true)
-  z:SetAttribute("unit", b:GetAttribute("unit"))
+  z:SetAttribute("useparent-unit", true)   -- r72: no own unit - it asks its frame who it is on (see S.HealAssistZones)
   z:RegisterForClicks("AnyUp")
   z:SetFrameLevel(((b.haForeign and b.over) and b.over:GetFrameLevel() or b:GetFrameLevel()) + 8)   -- r52: above another addon's bar
   local hl = z:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.16)
@@ -2700,10 +2700,13 @@ function S.HealAssistZones(b)
   end
   -- clicks: copy the frame's, the main smart heal (and other smart heals) cast the zone's rank
   local binds = CL().binds
-  local unit = b:GetAttribute("unit")
   for i, zd in ipairs(zonesDef) do
     local z = b.haZones[i]
-    setAttr(z, "unit", (not b.haMag and not b.haForeign) and unit or nil)   -- the magnifier's zones follow it (useparent-unit); r52: so do other addons' frames' (their header moves people in combat)
+    -- r72 (user: someone joined the raid mid-fight dead, and an alive person's frame acted dead): a zone kept the
+    -- unit it was given out of combat, but the group header moves people between frames in combat, so the zone
+    -- still pointed at whoever sat in that frame before. Zones keep no unit of their own now: useparent-unit
+    -- asks the frame, which always has the right person (as other addons' frames and the magnifier did already).
+    setAttr(z, "unit", nil)
     local miss = (1 - (zd.lo + zd.hi) / 2) * 100
     z.haRankText = zd.r and ((zd.tier and (zd.tier .. ": ") or "") .. sname(key) .. " Rank " .. zd.r) or "nothing (not hurt enough)"
     for _, mod in ipairs(MODS) do
@@ -3117,12 +3120,9 @@ function S.HealAssistDispelButtons(b)
     d.haEdgeMode = (mode == "edge") or nil
     d.haInfo, d.haTypes = info, info.types
     if not b.fakeIndex then
-      if foreign then
-        -- their header moves people around in a fight: the button asks its frame who it's on
-        setAttr(d, "unit", nil); setAttr(d, "useparent-unit", true)
-      else
-        setAttr(d, "unit", b:GetAttribute("unit"))
-      end
+      -- r72: the group header moves people around in a fight (ours and other addons'): the button asks its frame
+      -- who it's on instead of keeping the unit it was given before the fight
+      setAttr(d, "unit", nil); setAttr(d, "useparent-unit", true)
       setAttr(d, "type1", "spell"); setAttr(d, "spell1", info.name)
       setAttr(d, "type2", "spell"); setAttr(d, "spell2", info.name)
     end
@@ -5988,7 +5988,7 @@ local function raw(v) if v == nil then return "nil" end if isSecret(v) then retu
 local function logClick(b, button, mod, n)
   local h = store()
   h.diag = type(h.diag) == "table" and h.diag or {}
-  local u = b:GetAttribute("unit")
+  local u = (b.haParent or b):GetAttribute("unit")   -- r72: a zone has no unit of its own (it follows its frame)
   local e = {
     t = date and date("%H:%M:%S") or "", frame = b:GetName() or ("#" .. tostring(b.haIndex)), unit = tostring(u), btn = mod .. n,
     combat = combat() and true or false, type = raw(b:GetAttribute(mod .. "type" .. n)), spell = raw(b:GetAttribute(mod .. "spell" .. n)),
